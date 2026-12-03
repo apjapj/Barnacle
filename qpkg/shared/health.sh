@@ -49,6 +49,9 @@ raw_vars(){
     echo "update_available=$(cat $ST/update.available 2>/dev/null)"
     echo "last_health=$(cat $ST/last 2>/dev/null || echo 0)"
     echo "clock_offset_seconds=$(cat $ST/clock.offset 2>/dev/null || echo 0)"
+    echo "engine_latest=$(cat $ST/engine.latest 2>/dev/null)"
+    echo "engine_security=$( [ -s $ST/engine.cves ] && echo 1 || echo 0)"
+    echo "engine_freshclam_outdated=$(cat $ST/engine.freshclam_outdated 2>/dev/null || echo 0)"
     echo "net_reachable=$(cat $ST/net.ok 2>/dev/null || echo 0)"
     echo "net_targets=$(cat $ST/net.total 2>/dev/null || echo 0)"
     echo "net_failing_runs=$(cat $ST/net.failcount 2>/dev/null || echo 0)"
@@ -65,7 +68,7 @@ vars(){
         { k=$0; sub(/=.*/,"",k); v=substr($0, length(k)+2) }
         (k in seen) {next}
         { seen[k]=1 }
-        k=="version" || k=="barnacle_version" || k=="update_available" {
+        k=="version" || k=="barnacle_version" || k=="update_available" || k=="engine_latest" {
             if (v !~ /^[A-Za-z0-9 ._-]*$/) v=""; print k "=" v; next }
         { if (v !~ /^-?[0-9]+$/) v=0; print k "=" v }'
 }
@@ -108,6 +111,8 @@ metrics(){ # Prometheus text format
     m errors_24h "$events_errors_24h" "Error/critical events in the last 24 h"
     m last_health_timestamp "$last_health" "Last health run"
     m clock_offset_seconds "$clock_offset_seconds" "NAS clock minus internet time"
+    m engine_outdated "$( [ -n "$engine_latest" ] || [ "$engine_freshclam_outdated" = 1 ] && echo 1 || echo 0)" "Bundled ClamAV is older than the newest release"
+    m engine_security_update "$engine_security" "The newer ClamAV release contains security fixes"
     m net_reachable "$net_reachable" "Internet services reachable (of net_targets)"
     m net_targets "$net_targets" "Internet services checked"
     m net_failing_runs "$net_failing_runs" "Consecutive health runs with connectivity problems"
@@ -177,6 +182,39 @@ vernewer(){
 }
 # highest version in a list (one per line)
 vermax(){ v=""; while IFS= read -r x; do [ -z "$v" ] || vernewer "$x" "$v" && v=$x; done; echo "$v"; }
+
+engine_check(){ # once a day: is the bundled ClamAV engine still the newest?
+    [ "${ENGINE_CHECK:-yes}" = yes ] || return 0
+    [ $(( $(now) - $(stat -c %Y "$ST/engine.checked" 2>/dev/null || echo 0) )) -lt 86400 ] && return 0
+    touch "$ST/engine.checked"
+    cur=$(cat $QPKG_ROOT/VERSION)
+    # the releases page redirects to .../releases/tag/clamav-X.Y.Z (no GitHub API rate limit)
+    latest=$($R/bin/curl -sS -o /dev/null -m 30 --proto =https -w '%{redirect_url}' \
+             https://github.com/Cisco-Talos/clamav/releases/latest 2>/dev/null | sed -n 's|.*/releases/tag/clamav-\([0-9.]*\)$|\1|p')
+    # freshclam also says so when the signatures need a newer engine
+    outdated_log=0
+    tail -2000 "$QPKG_ROOT/log/freshclam.log" 2>/dev/null | grep -q 'OUTDATED' && outdated_log=1
+    if [ -n "$latest" ] && vernewer "$latest" "$cur"; then
+        if [ "$(cat "$ST/engine.latest" 2>/dev/null)" != "$latest" ]; then
+            echo "$latest" > "$ST/engine.latest"; now > "$ST/engine.first_seen"; rm -f "$ST/engine.warned"
+            cves=$($R/bin/curl -sSL -m 30 --proto =https --max-filesize 5000000 \
+                   "https://github.com/Cisco-Talos/clamav/releases/tag/clamav-$latest" 2>/dev/null \
+                   | grep -oE 'CVE-[0-9]{4}-[0-9]+' | sort -u | head -8 | tr '\n' ' ')
+            echo "$cves" > "$ST/engine.cves"
+            alert engine-update "ClamAV $latest is released (installed: $cur)${cves:+, with security fixes: $cves}. A Barnacle release with the new engine is pending; App Center will offer it."
+        fi
+        # a security release that Barnacle has not shipped after 14 days gets a warning (once)
+        if [ -s "$ST/engine.cves" ] && [ ! -f "$ST/engine.warned" ] && \
+           [ $(( $(now) - $(cat "$ST/engine.first_seen" 2>/dev/null || now) )) -gt 1209600 ]; then
+            touch "$ST/engine.warned"
+            alert engine-outdated "ClamAV $cur is older than $latest, which fixes security problems ($(cat "$ST/engine.cves")), and no Barnacle update has shipped it for 14 days. Check https://github.com/apjapj/Barnacle/releases"
+        fi
+    elif [ -n "$latest" ]; then
+        rm -f "$ST/engine.latest" "$ST/engine.cves" "$ST/engine.first_seen" "$ST/engine.warned"
+    fi
+    echo "$outdated_log" > "$ST/engine.freshclam_outdated"
+    return 0
+}
 
 update_check(){ # once a day
     [ "${UPDATE_CHECK:-yes}" = yes ] || return 0
@@ -251,6 +289,7 @@ run(){
     connectivity_check
     clock_check
     update_check
+    engine_check
     $R/guard.sh self-check >/dev/null 2>&1   # Barnacle's own files, every 15 minutes
     metrics > "$QPKG_ROOT/run/metrics.prom.tmp" && mv "$QPKG_ROOT/run/metrics.prom.tmp" "$QPKG_ROOT/run/metrics.prom"
     [ -n "${PUSHGATEWAY_URL:-}" ] && curl_cfg url "$PUSHGATEWAY_URL/metrics/job/barnacle/instance/$(hostname)" \

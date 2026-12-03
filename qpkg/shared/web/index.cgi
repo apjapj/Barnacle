@@ -73,6 +73,7 @@ cat <<H
 <tr><td>freshclam</td><td>$( [ "$freshclam_up" = 1 ] && badge ok running || badge bad down)</td></tr>
 <tr><td>Signatures</td><td>daily $db_daily_version, $(( db_age_seconds / 3600 )) h old $( [ "$db_age_seconds" -gt 259200 ] && badge bad stale)</td></tr>
 <tr><td>Extra signatures</td><td>$extra_sigs_files sources$( [ "$extra_sigs_age_seconds" -ge 0 ] && echo ", YARA $(( extra_sigs_age_seconds / 86400 )) d old")</td></tr>
+<tr><td>ClamAV engine</td><td>$version $( if [ -n "$engine_latest" ]; then [ "$engine_security" = 1 ] && badge bad "$engine_latest available (security)" || badge warn "$engine_latest available"; elif [ "$engine_freshclam_outdated" = 1 ]; then badge warn "outdated (freshclam)"; else badge ok current; fi)</td></tr>
 <tr><td>clamd memory</td><td>$(( clamd_rss_bytes / 1048576 )) MB</td></tr>
 <tr><td>Free space</td><td>$(( disk_free_bytes / 1073741824 )) GB</td></tr>
 $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$update_available available")</td></tr>")

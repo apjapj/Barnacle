@@ -10,11 +10,12 @@ WORKDIR=${QNAP_WORKDIR:-/share/CACHEDEV1_DATA/barnacle-build}
 # this folder is deleted on the NAS: only accept a dedicated build folder
 case $WORKDIR in /share/*/barnacle-build|/share/*/barnacle-build-*) ;; *) echo "QNAP_WORKDIR must be /share/<volume>/barnacle-build[-name]"; exit 1;; esac
 case $WORKDIR in *..*|*[!A-Za-z0-9/_.-]*) echo "QNAP_WORKDIR may only contain letters, digits, / _ . - (no ..)"; exit 1;; esac
-V=${1:-$(curl -sSL -A Mozilla/5.0 https://www.clamav.net/downloads | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | sort -uV | tail -1)}
+. build/versions.env
+V=${1:-$CLAMAV_VERSION}   # default: the version recorded in build/versions.env
 BV=$(cat BARNACLE_VERSION)
 echo "== Barnacle $BV with ClamAV $V"
 
-docker build -q -t barnacle-build build >/dev/null
+docker build -q --build-arg AIDE_VERSION="$AIDE_VERSION" -t barnacle-build build >/dev/null
 mkdir -p out cache
 docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     -v "$PWD/cache:/work" -v "$PWD/out:/out" -v "$PWD/build/build-barnacle.sh:/b.sh:ro" \
@@ -40,4 +41,7 @@ ssh "$HOST" "rm -rf $WORKDIR && mkdir -p $WORKDIR"
 tar --owner=0 --group=0 -C out/stage -czf - Barnacle | ssh "$HOST" "cd $WORKDIR && tar xzf - && cd Barnacle && /share/CACHEDEV1_DATA/.qpkg/QDK/bin/qbuild" | tail -5
 scp -q "$HOST:$WORKDIR/Barnacle/build/*.qpkg" out/
 ssh "$HOST" "rm -rf $WORKDIR"
-ls -l out/*.qpkg
+# record what this build bundles (compared with upstream by the daily GitHub check)
+sed -n '/Shared libraries/,$p' out/bundle/share/licenses/THIRD_PARTY.txt | awk 'NF>=3 && $2 ~ /-r[0-9]+$/ {print $2}' | sort -u > build/bundled-packages.txt
+sed -i "s/^CLAMAV_VERSION=.*/CLAMAV_VERSION=$V/" build/versions.env
+ls -l "out/Barnacle_$BV.qpkg"
