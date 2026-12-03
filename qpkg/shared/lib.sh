@@ -24,31 +24,31 @@ default_level(){ # built-in level per category (overridden by ALERT_<CATEGORY>)
 # log/barnacle.log, optional remote syslog, and the notification channels (notify.sh).
 # Every message is tagged "[Barnacle:<category>]".
 alert(){
-    cat=$1; shift
+    _ac=$1; shift
     # categories are fixed names; anything else (e.g. from "barnacle.sh event") is rejected
-    case $cat in ''|*[!a-z0-9-]*) cat=invalid;; esac
+    case $_ac in ''|*[!a-z0-9-]*) _ac=invalid;; esac
     # one line, no control characters: messages often contain file names from the shares,
     # which may hold newlines or escape codes that would forge log lines or break JSON
     # (BusyBox tr ignores octal ranges, so control characters are removed with sed [[:cntrl:]])
-    msg=$(printf '%s' "$*" | tr '\n\r\t' '   ' | sed 's/[[:cntrl:]]/ /g' | cut -c1-2000)
-    var=ALERT_$(echo "$cat" | tr 'a-z-' 'A-Z_')
-    eval "lvl=\${$var:-}"
-    [ -n "$lvl" ] || lvl=$(default_level "$cat")
-    case $lvl in critical|error) t=2;; warning|warn) t=1;; off|none) t="";; *) t=0;; esac
-    [ -n "$t" ] || { echo "$(date '+%F %T') [$cat/off] $msg" >> "$QPKG_ROOT/log/barnacle.log"; return 0; }
-    /sbin/log_tool -t "$t" -a "[Barnacle:$cat] $msg" -N Barnacle >/dev/null 2>&1
-    echo "$(date '+%F %T') [$cat/$lvl] $msg" >> "$QPKG_ROOT/log/barnacle.log"
-    syslog_send "$lvl" "$cat" "$msg"
-    [ -x "$R/notify.sh" ] && ( "$R/notify.sh" send "$lvl" "$cat" "$msg" >/dev/null 2>&1 & )
+    _am=$(printf '%s' "$*" | tr '\n\r\t' '   ' | sed 's/[[:cntrl:]]/ /g' | cut -c1-2000)
+    _av=ALERT_$(echo "$_ac" | tr 'a-z-' 'A-Z_')
+    eval "_al=\${$_av:-}"
+    [ -n "$_al" ] || _al=$(default_level "$_ac")
+    case $_al in critical|error) _at=2;; warning|warn) _at=1;; off|none) _at="";; *) _at=0;; esac
+    [ -n "$_at" ] || { echo "$(date '+%F %T') [$_ac/off] $_am" >> "$QPKG_ROOT/log/barnacle.log"; return 0; }
+    /sbin/log_tool -t "$_at" -a "[Barnacle:$_ac] $_am" -N Barnacle >/dev/null 2>&1
+    echo "$(date '+%F %T') [$_ac/$_al] $_am" >> "$QPKG_ROOT/log/barnacle.log"
+    syslog_send "$_al" "$_ac" "$_am"
+    [ -x "$R/notify.sh" ] && ( "$R/notify.sh" send "$_al" "$_ac" "$_am" >/dev/null 2>&1 & )
     return 0
 }
 
 syslog_send(){ # RFC 3164 over UDP via bash /dev/udp (busybox logger cannot log remotely)
     [ -n "${SYSLOG_HOST:-}" ] || return 0
-    case $1 in critical) s=2;; error) s=3;; warning) s=4;; *) s=6;; esac
-    pri=$(( ${SYSLOG_FACILITY:-16} * 8 + s ))
-    line="<$pri>$(date '+%b %e %H:%M:%S') $(hostname) barnacle: [Barnacle:$2] $3"
-    /bin/bash -c 'printf "%s" "$1" > /dev/udp/$2/$3' _ "$line" "$SYSLOG_HOST" "${SYSLOG_PORT:-514}" 2>/dev/null
+    case $1 in critical) _sys=2;; error) _sys=3;; warning) _sys=4;; *) _sys=6;; esac
+    _sypri=$(( ${SYSLOG_FACILITY:-16} * 8 + _sys ))
+    _syline="<$_sypri>$(date '+%b %e %H:%M:%S') $(hostname) barnacle: [Barnacle:$2] $3"
+    /bin/bash -c 'printf "%s" "$1" > /dev/udp/$2/$3' _ "$_syline" "$SYSLOG_HOST" "${SYSLOG_PORT:-514}" 2>/dev/null
 }
 
 pid_alive(){ _pv=$(cat "$1" 2>/dev/null) && [ -n "$_pv" ] && kill -0 "$_pv" 2>/dev/null; }
@@ -72,16 +72,16 @@ now(){ date +%s; }
 # heartbeat <job> start|ok|fail [message]  -> HEARTBEAT_URL_<JOB> (healthchecks.io, Uptime Kuma, plain)
 heartbeat(){
     case $1 in ''|*[!a-z0-9-]*) return 0;; esac
-    var=HEARTBEAT_URL_$(echo "$1" | tr 'a-z-' 'A-Z_'); eval "u=\${$var:-}"
-    [ -n "$u" ] || return 0
+    _hevar=HEARTBEAT_URL_$(echo "$1" | tr 'a-z-' 'A-Z_'); eval "_heu=\${$_hevar:-}"
+    [ -n "$_heu" ] || return 0
     # message goes into a URL query: keep only safe characters (file names can contain anything)
-    m=$(printf '%s' "${3:-$2}" | tr -c 'A-Za-z0-9._-' ' ' | tr -s ' ' | sed 's/ /%20/g' | cut -c1-200)
+    _hem=$(printf '%s' "${3:-$2}" | tr -c 'A-Za-z0-9._-' ' ' | tr -s ' ' | sed 's/ /%20/g' | cut -c1-200)
     case ${HEARTBEAT_STYLE:-healthchecks} in
-        healthchecks) case $2 in start) u="$u/start";; fail) u="$u/fail";; esac;;
-        uptimekuma) case $2 in start) return 0;; fail) u="$u?status=down&msg=$m";; *) u="$u?status=up&msg=$m";; esac;;
+        healthchecks) case $2 in start) _heu="$_heu/start";; fail) _heu="$_heu/fail";; esac;;
+        uptimekuma) case $2 in start) return 0;; fail) _heu="$_heu?status=down&msg=$_hem";; *) _heu="$_heu?status=up&msg=$_hem";; esac;;
         plain) [ "$2" = ok ] || return 0;;
     esac
-    curl_cfg url "$u" | $R/bin/curl -K - -g -fsS -m 15 --retry 2 -o /dev/null 2>/dev/null
+    curl_cfg url "$_heu" | $R/bin/curl -K - -g -fsS -m 15 --retry 2 -o /dev/null 2>/dev/null
 }
 
 # vt_lookup <file>: VirusTotal hash lookup (only when VT_API_KEY is set). Prints a short verdict.
