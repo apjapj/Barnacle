@@ -34,6 +34,7 @@ vars(){
     done
     i=$(newest "$QPKG_ROOT/log/integrity-*.log")
     echo "integrity_last=$( [ -n "$i" ] && stat -c %Y "$i" || echo 0)"
+    echo "integrity_baseline=$(stat -c %Y $QPKG_ROOT/integrity/aide.db.gz 2>/dev/null || echo 0)"
     c=0; sc=0
     if [ -n "$i" ]; then c=$(grep -cE '^[fdl][^:]*: /' "$i"); sc=$(sed -n '/== State differences/,/== File changes/p' "$i" | grep -cE '^[<>]'); fi
     echo "integrity_changes=${c:-0}"; echo "integrity_state_changes=${sc:-0}"

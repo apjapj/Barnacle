@@ -30,7 +30,8 @@ fi
 eval "$($R/health.sh vars | sed "s/'/'\\\\''/g; s/^\([a-z0-9_]*\)=\(.*\)$/\1='\2'/")"
 ts(){ [ "${1:-0}" -gt 0 ] 2>/dev/null && date -d "@$1" '+%F %H:%M' || echo never; }
 badge(){ case $1 in ok) c=ok;; warn) c=warn;; *) c=bad;; esac; echo "<span class='b $c'>$2</span>"; }
-btn(){ echo "<form method=post style='display:inline'><input type=hidden name=sid value='$SID'><input type=hidden name=action value='$1'><input type=hidden name=arg value='$(echo "${3:-}" | html)'><button>$2</button></form>"; }
+# btn <action> <label> [arg] [tooltip]
+btn(){ echo "<form method=post style='display:inline'><input type=hidden name=sid value='$SID'><input type=hidden name=action value='$1'><input type=hidden name=arg value='$(echo "${3:-}" | html)'><button title='$(echo "${4:-}" | html)'>$2</button></form>"; }
 printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
 cat <<H
 <!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Barnacle – $(hostname)</title>
@@ -49,7 +50,7 @@ pre{white-space:pre-wrap;font-size:12px;max-height:320px;overflow:auto;margin:0}
 <h1>Barnacle on $(hostname) <small style="color:var(--mut);font-weight:normal">$barnacle_version · ClamAV $version</small></h1>
 H
 [ -n "$msg" ] && echo "<div class=msg>$(echo "$msg" | html)</div>"
-[ "$canary_tripped" = 1 ] && echo "<div class=msg style='border-color:var(--bad)'><b>Ransomware canary tripped.</b><pre>$(tail -5 $QPKG_ROOT/canary/tripped | html)</pre>$(btn rearm 'Re-arm canaries') $( [ -f $QPKG_ROOT/canary/sharing-stopped ] && btn resume 'Resume file sharing')</div>"
+[ "$canary_tripped" = 1 ] && echo "<div class=msg style='border-color:var(--bad)'><b>Ransomware canary tripped.</b><pre>$(tail -5 $QPKG_ROOT/canary/tripped | html)</pre>$(btn rearm 'Re-arm canaries' '' 'After checking it was a false alarm: put fresh canary files in every share and start watching again') $( [ -f $QPKG_ROOT/canary/sharing-stopped ] && btn resume 'Resume file sharing' '' 'Restart SMB, AFP, NFS and FTP, which were stopped by the ransomware alarm')</div>"
 cat <<H
 <div class=grid>
 <div class=card><h2>Engine</h2><table>
@@ -60,20 +61,20 @@ cat <<H
 <tr><td>clamd memory</td><td>$(( clamd_rss_bytes / 1048576 )) MB</td></tr>
 <tr><td>Free space</td><td>$(( disk_free_bytes / 1073741824 )) GB</td></tr>
 $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$update_available available")</td></tr>")
-</table><p>$(btn update 'Update signatures') $(btn sigs 'Update extra signatures')</p></div>
+</table><p>$(btn update 'Update signatures' '' 'Download the latest official ClamAV signatures now (normally automatic every 2 hours)') $(btn sigs 'Update extra signatures' '' 'Download the YARA Forge and SaneSecurity signatures now (normally automatic every 6 hours)')</p></div>
 <div class=card><h2>Scans</h2><table>
-<tr><td>Weekly</td><td>$(ts $scan_weekly_last), ${scan_weekly_files:-0} files, $( [ "${scan_weekly_infected:-0}" -gt 0 ] && badge bad "$scan_weekly_infected infected" || badge ok clean)</td></tr>
+<tr><td>Weekly</td><td>$( if [ "${scan_weekly_last:-0}" -gt 0 ]; then echo "$(ts $scan_weekly_last), ${scan_weekly_files:-0} files, $( [ "${scan_weekly_infected:-0}" -gt 0 ] && badge bad "$scan_weekly_infected infected" || badge ok clean)"; else echo "not run yet ($(echo "${SCAN_SCHEDULE:-}" | awk '{printf "%s:%s", $2, ($1<10?"0"$1:$1)}') $( [ "$(echo "${SCAN_SCHEDULE:-}" | awk '{print $5}')" = 0 ] && echo Sundays))"; fi)</td></tr>
 <tr><td>Monthly</td><td>$(ts $scan_monthly_last)$( [ "${scan_monthly_infected:-0}" -gt 0 ] && echo ", $(badge bad "$scan_monthly_infected infected")")</td></tr>
 <tr><td>Manual</td><td>$(ts $scan_manual_last)</td></tr>
 <tr><td>Quarantine</td><td>$quarantine_files file(s)</td></tr>
-</table><p>$(btn scan 'Run weekly scan now')</p></div>
-<div class=card><h2>Integrity &amp; ransomware</h2><table>
-<tr><td>Last check</td><td>$(ts $integrity_last)</td></tr>
+</table><p>$(btn scan 'Run weekly scan now' '' 'Scan all shares in the weekly list now, in the background. This can take hours on large shares')</p></div>
+<div class=card><h2>Integrity, ransomware &amp; settings</h2><table>
+<tr><td>System files checked</td><td>$( if [ "${integrity_last:-0}" -gt "${integrity_baseline:-0}" ]; then ts $integrity_last; elif [ "${integrity_baseline:-0}" -gt 0 ]; then echo "baseline $(ts $integrity_baseline), first check at $(echo "${INTEGRITY_SCHEDULE:-15 4}" | awk '{printf "%s:%02d", $2, $1}')"; else echo never; fi)</td></tr>
 <tr><td>Changes</td><td>$( [ $(( integrity_changes + integrity_state_changes )) -gt 0 ] && badge warn "$integrity_changes files, $integrity_state_changes state" || badge ok none)</td></tr>
 <tr><td>Canaries</td><td>$canary_files files, $( [ "$canary_tripped" = 1 ] && badge bad TRIPPED || badge ok armed)</td></tr>
-<tr><td>Security check-up</td><td>$( [ "$posture_findings" -gt 0 ] && badge warn "$posture_findings findings" || badge ok "$posture_findings")</td></tr>
+<tr><td>QTS settings check-up</td><td>$( [ "$posture_findings" -gt 0 ] && badge warn "$posture_findings findings" || badge ok "$posture_findings")</td></tr>
 <tr><td>Failed logins 24 h</td><td>$login_failures_24h</td></tr>
-</table><p>$(btn integrity 'Check now') $(btn accept 'Accept current state') $(btn posture 'Run check-up')</p></div>
+</table><p>$(btn integrity 'Check system files' '' 'Integrity watchdog: compare system files, crontab, autorun.sh, apps, users and open ports with the baseline (takes a few seconds)') $(btn accept 'Accept changes as normal' '' 'Record the current state as the new baseline, after a firmware or app update or a change you made yourself') $(btn posture 'Check QTS settings' '' 'Security check-up: look for risky QTS settings such as UPnP, SMB 1, Telnet or the default admin account')</p></div>
 </div>
 H
 i=$(ls -1t $QPKG_ROOT/log/integrity-*.log 2>/dev/null | head -1)
@@ -81,14 +82,14 @@ if [ -n "$i" ] && [ $(( integrity_changes + integrity_state_changes )) -gt 0 ]; 
     echo "<div class=card style='margin-top:12px'><h2>Integrity changes</h2><pre>$( { sed -n '/== State differences/,/== File changes/p' "$i" | grep -E '^[<>]|^[0-9]'; grep -E '^[fdl][^:]*: /' "$i"; } | head -60 | html)</pre></div>"
 fi
 p=$(ls -1t $QPKG_ROOT/log/posture-*.log 2>/dev/null | head -1)
-[ -n "$p" ] && [ "$posture_findings" -gt 0 ] && echo "<div class=card style='margin-top:12px'><h2>Security check-up</h2><pre>$(sed 1d "$p" | html)</pre></div>"
+[ -n "$p" ] && [ "$posture_findings" -gt 0 ] && echo "<div class=card style='margin-top:12px'><h2>QTS settings check-up</h2><pre>$(sed 1d "$p" | html)</pre></div>"
 if [ -s $QPKG_ROOT/quarantine/index ]; then
     echo "<div class=card style='margin-top:12px'><h2>Quarantine</h2><table>"
     while IFS='|' read -r id d orig sig q; do
-        echo "<tr><td>$(echo "$orig" | html)<br><small>$(echo "$sig, $d" | html)</small></td><td>$(btn release Restore "$id") $(btn delete Delete "$id")</td></tr>"
+        echo "<tr><td>$(echo "$orig" | html)<br><small>$(echo "$sig, $d" | html)</small></td><td>$(btn release Restore "$id" 'Move the file back to where it was found') $(btn delete Delete "$id" 'Delete the quarantined file permanently')</td></tr>"
     done < $QPKG_ROOT/quarantine/index
     echo "</table></div>"
 fi
 echo "<div class=card style='margin-top:12px'><h2>Recent events</h2><pre>$(tail -40 $QPKG_ROOT/log/barnacle.log | tac 2>/dev/null | html || tail -40 $QPKG_ROOT/log/barnacle.log | html)</pre>"
-echo "<p>$(btn notifytest 'Send test notification') <a style='color:var(--mut)' href='metrics.cgi'>metrics</a> · <a style='color:var(--mut)' href='status.cgi'>status.json</a></p></div>"
+echo "<p>$(btn notifytest 'Send test notification' '' 'Send a test message to every notification channel set up in notify.conf') <a style='color:var(--mut)' href='metrics.cgi'>metrics</a> · <a style='color:var(--mut)' href='status.cgi'>status.json</a></p></div>"
 echo "</main></body></html>"
