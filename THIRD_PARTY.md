@@ -12,6 +12,7 @@ licence texts are installed with the package in `share/licenses/` and generated 
 |---|---|---|
 | [ClamAV](https://www.clamav.net/) (clamd, clamscan, freshclam, libclamav, ...) | GPL-2.0-only; some parts under their own licences (listed in ClamAV's `COPYING` folder, including the unRAR licence for RAR extraction) | `https://www.clamav.net/downloads/production/clamav-<version>.tar.gz` |
 | [AIDE](https://aide.github.io/) | GPL-2.0-or-later | `https://github.com/aide/aide/releases` |
+| [YARA](https://virustotal.github.io/yara/) (`yara`, `yarac`) | BSD-3-Clause | Alpine package; source `https://github.com/VirusTotal/yara/releases` |
 | [smartmontools](https://www.smartmontools.org/) (`smartctl`, drive database) | GPL-2.0-or-later | Alpine package; source `https://github.com/smartmontools/smartmontools/releases` |
 | [musl libc](https://musl.libc.org/) (loader) | MIT | Alpine Linux |
 | [curl / libcurl](https://curl.se/) | curl (MIT-style) | Alpine Linux |

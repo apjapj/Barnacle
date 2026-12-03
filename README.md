@@ -29,9 +29,13 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
   (via NVD), QNAP's advisory feed and CERT/CC notes, with alerts for items that mention QTS or an
   app installed on the NAS. QTS's own PHP, Apache, OpenSSL, Samba and OpenSSH versions are matched
   against NVD, and end-of-life components are reported.
+- **YARA with the full rule set**: ClamAV's YARA parser skips about a quarter of the YARA Forge
+  rules; Barnacle also runs YARA 4.5 itself with all of them (plus your own rules) on new and changed
+  files every 6 hours, on `/tmp` and `/dev/shm`, and over the scan paths after each scheduled scan.
 - **Disk health**: SMART values of every disk (reallocated, pending and offline sectors, CRC
   errors, temperature), weekly short and staggered monthly long self-tests, and the RAID state,
-  with alerts when a disk gets worse or an array degrades or rebuilds. Disks in standby are not woken.
+  with alerts when a disk gets worse or an array degrades or rebuilds, and temperature and error
+  graphs per disk (1 to 90 days) on the status page. Disks in standby are not woken.
 - **Internet exposure check**: connections from the internet, router UPnP port forwards to the NAS,
   router UPnP itself, and (opt-in) Shodan's record of open ports. QNAP's advice is to keep the NAS
   off the internet; this tells you whether it is.
@@ -102,6 +106,7 @@ compiled into ClamAV.
 | `health.sh` (cron, every 15 min) | Self-repair, stale signatures, disk, missed jobs, failed logins, metrics, update check, Home Assistant sensor |
 | `posture.sh` (cron, Monday 07:00) | Security check-up of QTS settings |
 | `exposure.sh` (cron, daily 06:40; sampling every 15 min) | Internet exposure check |
+| `yarascan.sh` (cron, every 6 hours; after scheduled scans) | YARA with the full rule set |
 | `diskhealth.sh` (cron, hourly; self-tests Saturday 03:00 and nightly 01:30) | Disk health: SMART, self-tests, RAID |
 | `notify.sh` | ntfy, Mattermost, e-mail, Home Assistant, webhook; dedupe, quiet hours, daily digest |
 | Status page | App Center → Open, or `/cgi-bin/qpkg/Barnacle/index.cgi` (QTS admin login), plus `metrics.cgi` and `status.cgi` |
@@ -247,6 +252,7 @@ email or push for only those.
 /opt/barnacle/barnacle.sh advisories        # QNAP security advisories relevant to this NAS
 /opt/barnacle/barnacle.sh advisories components   # QTS's PHP, Apache, OpenSSL, Samba, OpenSSH, kernel
 /opt/barnacle/barnacle.sh exposure          # is the NAS reachable from the internet? (report)
+/opt/barnacle/barnacle.sh yara              # YARA matches (yara check / yara full [paths] to scan now)
 /opt/barnacle/barnacle.sh disks             # disk health table and RAID state
 /opt/barnacle/barnacle.sh disks test short  # start a short self-test on every disk
 clamdscan --fdpass /some/file
@@ -309,6 +315,22 @@ real protection is keeping the NAS off the internet.
 /opt/barnacle/barnacle.sh advisories components   # versions and end-of-life status
 ```
 
+## YARA
+
+ClamAV loads YARA rules itself but only those its own parser understands; on QTS 4.3.6 it skips
+about 1,500 of YARA Forge's core rules (the clamd log says so at every start). `yarascan.sh` runs
+the bundled YARA 4.5 with the complete set (compiled once after every signature update) and any
+rules you put in `/opt/barnacle/etc/yara/*.yar`:
+
+- every 6 hours (`YARA_SCHEDULE`): files created or changed since the last run in the scan paths
+  and app folders (`.qpkg`), plus everything in `/tmp`, `/dev/shm` and `/var/tmp`
+- after each scheduled weekly/monthly scan (`YARA_WITH_SCAN`): every file in those paths
+- files over `YARA_MAX_MB` (64) are skipped; Barnacle's own folder and snapshot/recycle folders too
+
+A match raises a `yara` warning (at most 10 per run, then a summary) and is listed on the status
+page; files are never moved, because YARA rules describe what a file looks like and some match
+legitimate tools. After checking a false positive, add the rule name to `YARA_IGNORE_RULES`.
+
 ## Disk health
 
 `diskhealth.sh` reads every internal disk with a current `smartctl` (smartmontools 7.5, with its
@@ -336,6 +358,10 @@ slows that disk a little meanwhile. Results are read by the next hourly check.
 NVMe disks are read (temperature, wear, spare, media errors, critical warning), but their
 self-test log is not parsed yet. An attribute whose WHEN_FAILED says `In_the_past` (for example
 one hot day) is not treated as failing; only `FAILING_NOW` is.
+
+Each reading is kept for 90 days; the status page draws temperature graphs for all disks (1, 7,
+30 or 90 days) and, when any of them is not zero, graphs of reallocated, pending, offline and CRC
+counts. Prometheus users get the same per-disk values as metrics.
 
 The status page shows a row per disk (health, temperature, age, sector counts, last self-test)
 and the arrays. `smartctl` is also linked to `/usr/bin/smartctl` for your own use; SATA disks on

@@ -25,6 +25,8 @@ cp /usr/bin/curl $OUT/libexec/
 cp "$(command -v aide)" $OUT/libexec/
 # smartctl (disk health) with its drive database; smartctl also has the database built in
 cp "$(command -v smartctl)" $OUT/libexec/
+# YARA 4.5 (runs the YARA Forge rules that ClamAV's own YARA parser skips)
+cp "$(command -v yara)" "$(command -v yarac)" $OUT/libexec/
 mkdir -p $OUT/share/smartmontools && cp /usr/share/smartmontools/drivedb.h $OUT/share/smartmontools/ 2>/dev/null || true
 # Pull in every shared lib the binaries need (resolved by the musl loader)
 for f in $OUT/libexec/* $OUT/lib/*.so*; do
@@ -55,7 +57,7 @@ cp -a /usr/share/licenses/aide/. $L/aide/
   echo
 } > $L/THIRD_PARTY.txt
 pk=""
-for f in $OUT/lib/* $OUT/libexec/curl $OUT/libexec/smartctl; do
+for f in $OUT/lib/* $OUT/libexec/curl $OUT/libexec/smartctl $OUT/libexec/yara; do
   b=$(basename "$f"); case $b in libclam*|libfreshclam*) continue;; esac
   src=$(ls /lib/$b /usr/lib/$b /usr/bin/$b /usr/sbin/$b 2>/dev/null | head -1); [ -n "$src" ] || continue
   o=$(apk info -q --who-owns "$src" 2>/dev/null | head -1); [ -n "$o" ] || continue

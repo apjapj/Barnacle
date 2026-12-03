@@ -74,6 +74,9 @@ raw_vars(){
     echo "raid_degraded=$(awk -F'|' '$4 < $3' $QPKG_ROOT/run/disks/raid 2>/dev/null | wc -l)"
     echo "raid_rebuilding=$(awk -F'|' '$6 != "-"' $QPKG_ROOT/run/disks/raid 2>/dev/null | wc -l)"
     echo "disks_last=$(cat $QPKG_ROOT/run/disks/last 2>/dev/null || echo 0)"
+    echo "yara_rules=$(cat $QPKG_ROOT/run/yara/count 2>/dev/null || echo 0)"
+    echo "yara_hits_30d=$(awk -F'|' -v c="$(date -d "@$(( $(now) - 30*86400 ))" '+%F')" 'substr($1,1,10) >= c' $QPKG_ROOT/run/yara/hits 2>/dev/null | wc -l)"
+    echo "yara_last=$(cat $QPKG_ROOT/run/yara/last_run 2>/dev/null || echo 0)"
     echo "advisories_critical=$(awk -F'|' -v c="$(date -d "@$(( $(now) - 90*86400 ))" '+%F')" '$1 >= c && ($4=="CRITICAL" || $4=="EXPLOITED")' $QPKG_ROOT/run/advisories/relevant 2>/dev/null | wc -l)"
     echo "advisories_exploited=$(grep -c '|kev|' $QPKG_ROOT/run/advisories/relevant 2>/dev/null || echo 0)"
     echo "events_errors_24h=$(awk -v s="$(date -d "@$(( $(now) - 86400 ))" '+%F %T')" 'substr($0,1,19) > s && /\/(error|critical)\]/' $QPKG_ROOT/log/barnacle.log 2>/dev/null | wc -l)"
@@ -141,6 +144,8 @@ metrics(){ # Prometheus text format
     m exposure_status "$exposure_status" "1 = the NAS looks reachable from the internet, 0 = no sign, -1 = not checked"
     m router_upnp "$router_upnp" "1 = the router has UPnP turned on"
     m components_eol "$components_eol" "QTS components whose upstream support has ended"
+    m yara_rules "$yara_rules" "YARA rules in use (full set)"
+    m yara_hits_30d "$yara_hits_30d" "YARA matches in the last 30 days"
     m disks_total "$disks_total" "Internal disks seen"
     m disks_warning "$disks_warning" "Disks with reallocated sectors, CRC or uncorrectable errors, or too hot"
     m disks_failing "$disks_failing" "Disks failing (SMART health, pending/offline sectors, failed self-test)"
@@ -168,7 +173,7 @@ ha_state(){ # sensor.<entity> in Home Assistant via REST (attributes carry the d
     [ "$events_errors_24h" -gt 0 ] && status=alert
     { [ "$disks_failing" -gt 0 ] || [ "$raid_degraded" -gt 0 ]; } && status=disk
     [ "$canary_tripped" = 1 ] && status=ransomware
-    body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"internet_exposed\":$exposure_status,\"disks_failing\":$disks_failing,\"disks_warning\":$disks_warning,\"raid_degraded\":$raid_degraded,\"disk_temp_max\":$disk_temp_max,\"advisories_critical\":$advisories_critical,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
+    body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"internet_exposed\":$exposure_status,\"yara_hits_30d\":$yara_hits_30d,\"disks_failing\":$disks_failing,\"disks_warning\":$disks_warning,\"raid_degraded\":$raid_degraded,\"disk_temp_max\":$disk_temp_max,\"advisories_critical\":$advisories_critical,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
     curl_cfg url "$HA_URL/api/states/sensor.barnacle_$h" header "Authorization: Bearer $HA_TOKEN" \
         | $R/bin/curl -K - -sS -m 20 -o /dev/null -H 'Content-Type: application/json' --data-raw "$body" 2>>$QPKG_ROOT/log/barnacle.log
 }

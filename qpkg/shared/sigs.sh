@@ -67,6 +67,7 @@ if [ -s $R/tmp/sigs-changed.$$ ]; then
     pid_alive $R/run/clamd.pid && $R/bin/clamdscan --reload >/dev/null 2>&1
     alert sigs "extra signatures updated: $(tr '\n' ' ' < $R/tmp/sigs-changed.$$)"
 fi
+[ -x $R/yarascan.sh ] && $R/yarascan.sh compile >/dev/null 2>&1
 if [ -s $R/tmp/sigs-failed.$$ ]; then
     alert update-failed "extra signatures failed: $(tr '\n' ' ' < $R/tmp/sigs-failed.$$)"; heartbeat sigs fail "download failed"
 else heartbeat sigs ok; fi

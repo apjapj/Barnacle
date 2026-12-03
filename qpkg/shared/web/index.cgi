@@ -23,6 +23,7 @@ if [ "${REQUEST_METHOD:-GET}" = POST ]; then
         acceptupdate) $R/guard.sh check >/dev/null 2>&1; $R/guard.sh accept >/dev/null 2>&1; msg="Changes from the Barnacle update accepted; the integrity baseline is renewed.";;
         posture)     $R/posture.sh >/dev/null 2>&1; msg="Security check-up done.";;
         disks)       $R/diskhealth.sh check >/dev/null 2>&1; msg="Disk check done.";;
+        yara)        ( $R/yarascan.sh check >/dev/null 2>&1 & ); msg="YARA check started (new and changed files); results appear here when it finishes.";;
         disktest)    $R/diskhealth.sh test short >/dev/null 2>&1; msg="Short self-test started on all disks; results in a few minutes.";;
         exposure)    $R/exposure.sh check >/dev/null 2>&1; $R/posture.sh >/dev/null 2>&1; msg="Internet exposure check done.";;
         rearm)       $R/canary.sh rearm >/dev/null 2>&1; msg="Canaries re-armed.";;
@@ -102,11 +103,12 @@ $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$upd
 <tr><td>Internet</td><td>$( [ "${net_failing_runs:-0}" -ge 2 ] && badge bad "problem" || badge ok "${net_reachable:-0}/${net_targets:-0} reachable")</td></tr>
 <tr><td>Clock</td><td>$( [ "${clock_offset_seconds#-}" -gt 120 ] && badge warn "${clock_offset_seconds}s off" || echo "${clock_offset_seconds}s off internet time")</td></tr>
 <tr><td>Internet exposure</td><td>$(case $exposure_status in (1) badge bad "reachable from the internet";; (0) badge ok "no sign";; (*) echo "not checked yet";; esac)$( [ "$router_upnp" = 1 ] && echo " $(badge warn "router UPnP on")")</td></tr>
+<tr><td>YARA</td><td>$( [ "${yara_rules:-0}" -gt 0 ] && echo "$yara_rules rules, " )$( [ "${yara_hits_30d:-0}" -gt 0 ] && badge warn "$yara_hits_30d matches (30 d)" || badge ok "no matches")$( [ "${yara_last:-0}" -gt 0 ] && echo " <small style='color:var(--mut)'>checked $(ts $yara_last)</small>")</td></tr>
 <tr><td>Disks</td><td>$( if [ "${disks_total:-0}" -eq 0 ]; then echo "not checked yet"; elif [ "$disks_failing" -gt 0 ]; then badge bad "$disks_failing failing"; elif [ "$disks_warning" -gt 0 ]; then badge warn "$disks_warning warning"; else badge ok "$disks_ok healthy"; fi)$( [ "${disks_standby:-0}" -gt 0 ] && echo " <small style='color:var(--mut)'>$disks_standby in standby</small>") <small style='color:var(--mut)'>hottest ${disk_temp_max} C</small></td></tr>
 <tr><td>RAID</td><td>$( if [ "${raid_arrays:-0}" -eq 0 ]; then echo "none found"; elif [ "$raid_degraded" -gt 0 ]; then badge bad "$raid_degraded degraded"; else badge ok "$raid_arrays healthy"; fi)$( [ "${raid_rebuilding:-0}" -gt 0 ] && echo " $(badge warn "$raid_rebuilding rebuilding")")</td></tr>
 <tr><td>QTS components</td><td>$( [ "${components_eol:-0}" -gt 0 ] && badge warn "$components_eol end-of-life" || badge ok current)</td></tr>
 <tr><td>Advisories</td><td>$( [ "${advisories_exploited:-0}" -gt 0 ] && badge bad "$advisories_exploited exploited" )$( [ "${advisories_critical:-0}" -gt "${advisories_exploited:-0}" ] && badge bad "$(( advisories_critical - advisories_exploited )) critical" )$( [ "${advisories_relevant:-0}" -gt 0 ] && badge warn "$advisories_relevant relevant" || badge ok none) <small style='color:var(--mut)'>last 90 days</small></td></tr>
-</table><p>$(btn integrity 'Check system files' '' 'Integrity watchdog: compare system files, crontab, autorun.sh, apps, users and open ports with the baseline (takes a few seconds)') $(btn accept 'Accept changes as normal' '' 'Record the current state as the new baseline, after a firmware or app update or a change you made yourself') $(btn posture 'Check QTS settings' '' 'Security check-up: look for risky QTS settings such as UPnP, SMB 1, Telnet or the default admin account') $(btn disks 'Check disks' '' 'Read SMART values of every disk and the RAID state now (disks in standby are not woken)') $(btn disktest 'Disk self-test' '' 'Start a short SMART self-test (about 2 minutes) on every disk') $(btn exposure 'Check internet exposure' '' 'Look for connections from the internet and router UPnP port forwards to the NAS (takes up to 30 seconds)')</p></div>
+</table><p>$(btn integrity 'Check system files' '' 'Integrity watchdog: compare system files, crontab, autorun.sh, apps, users and open ports with the baseline (takes a few seconds)') $(btn accept 'Accept changes as normal' '' 'Record the current state as the new baseline, after a firmware or app update or a change you made yourself') $(btn posture 'Check QTS settings' '' 'Security check-up: look for risky QTS settings such as UPnP, SMB 1, Telnet or the default admin account') $(btn yara 'YARA check' '' 'Scan new and changed files and /tmp with the full YARA rule set now') $(btn disks 'Check disks' '' 'Read SMART values of every disk and the RAID state now (disks in standby are not woken)') $(btn disktest 'Disk self-test' '' 'Start a short SMART self-test (about 2 minutes) on every disk') $(btn exposure 'Check internet exposure' '' 'Look for connections from the internet and router UPnP port forwards to the NAS (takes up to 30 seconds)')</p></div>
 </div>
 H
 i=$(ls -1t $QPKG_ROOT/log/integrity-*.log 2>/dev/null | head -1)
@@ -134,7 +136,23 @@ if [ "${disks_total:-0}" -gt 0 ]; then
         y=""; case $ho in ''|*[!0-9]*) ;; *) y="$(( ho / 8766 )).$(( (ho % 8766) * 10 / 8766 )) y";; esac
         echo "<tr><td>$(echo "$d" | html)<br><small>$(echo "$mo" | html)</small></td><td>$b</td><td>$(echo "$te" | html) C</td><td>$y</td><td>$(echo "$re / $pe / $of / $cr" | html)</td><td><small>$(echo "$tt" | html)</small></td></tr>"
     done
-    echo "</table><pre>$(awk -F'|' '{printf "%s %s: %s/%s disks active [%s]%s\n", $1, $2, $4, $3, $5, ($6 != "-" ? "  " $6 : "")}' $QPKG_ROOT/run/disks/raid 2>/dev/null | html)</pre></div>"
+    echo "</table><pre>$(awk -F'|' '{printf "%s %s: %s/%s disks active [%s]%s\n", $1, $2, $4, $3, $5, ($6 != "-" ? "  " $6 : "")}' $QPKG_ROOT/run/disks/raid 2>/dev/null | html)</pre>"
+    days=$(param days "${QUERY_STRING:-}"); case $days in 1|30|90) ;; *) days=7;; esac
+    echo "<p><small>History: $(for x in 1 7 30 90; do [ $x = $days ] && printf '<b>%s d</b> ' $x || printf "<a href='?days=%s#disks'>%s d</a> " $x $x; done)</small></p><div id=disks>"
+    $R/diskhealth.sh svg $days temp "Temperature (C), last $days day(s)"
+    # counters only when one of them is not zero in the period
+    for c in realloc:"Reallocated sectors" pending:"Pending sectors" offline:"Offline uncorrectable" crc:"Interface CRC errors"; do
+        col=${c%%:*}; i=$(case $col in (realloc) echo 5;; (pending) echo 6;; (offline) echo 7;; (*) echo 8;; esac)
+        awk -F'|' -v i=$i -v f=$(( $(date +%s) - days*86400 )) '$1 >= f && $i+0 > 0 {x=1} END{exit !x}' $QPKG_ROOT/run/disks/history 2>/dev/null \
+            && $R/diskhealth.sh svg $days $col "${c#*:}, last $days day(s)"
+    done
+    echo "</div></div>"
+fi
+YH=$QPKG_ROOT/run/yara/hits
+if [ -s "$YH" ]; then
+    echo "<div class=card style='margin-top:12px'><h2>YARA matches (90 days)</h2><table class=list>"
+    sort -r "$YH" | head -15 | while IFS='|' read -r d r p; do echo "<tr><td>$(echo "$d" | html)<br><small>$(echo "$r" | html)</small></td><td><small>$(echo "$p" | html)</small></td></tr>"; done
+    echo "</table><p><small>A match means the file looks like something a rule describes; check it before acting. Ignore a rule with YARA_IGNORE_RULES in barnacle.conf.</small></p></div>"
 fi
 [ "$exposure_status" = 1 ] && echo "<div class=card style='margin-top:12px'><h2>Internet exposure</h2><pre>$(sed 1,2d $QPKG_ROOT/run/exposure/report | html)</pre></div>"
 p=$(ls -1t $QPKG_ROOT/log/posture-*.log 2>/dev/null | head -1)
@@ -151,6 +169,6 @@ fi
 echo "<div class=card style='margin-top:12px'><h2>Recent events</h2><pre>$(tail -40 $QPKG_ROOT/log/barnacle.log | tac 2>/dev/null | html || tail -40 $QPKG_ROOT/log/barnacle.log | html)</pre>"
 iport=$(ps 2>/dev/null | grep '[_]thttpd_' | grep -o -- '-p [0-9]*' | head -1 | cut -d' ' -f2)
 echo "<p><small>App Center repository URL (App Center &gt; Settings &gt; App Repository): <code>http://127.0.0.1:${iport:-58080}/cgi-bin/qpkg/Barnacle/repo.cgi</code></small></p>"
-echo "<p><small>Export: advisories <a href='export.cgi?what=advisories&amp;format=csv'>CSV</a> / <a href='export.cgi?what=advisories&amp;format=txt'>TXT</a> · events (30 days) <a href='export.cgi?what=events&amp;format=csv'>CSV</a> / <a href='export.cgi?what=events&amp;format=txt'>TXT</a> · QTS settings check-up <a href='export.cgi?what=posture&amp;format=csv'>CSV</a> / <a href='export.cgi?what=posture&amp;format=txt'>TXT</a> · disks <a href='export.cgi?what=disks&amp;format=csv'>CSV</a> / <a href='export.cgi?what=disks&amp;format=txt'>TXT</a> · internet exposure <a href='export.cgi?what=exposure&amp;format=txt'>TXT</a> · QTS components <a href='export.cgi?what=components&amp;format=csv'>CSV</a> / <a href='export.cgi?what=components&amp;format=txt'>TXT</a> · status <a href='export.cgi?what=status&amp;format=csv'>CSV</a> / <a href='export.cgi?what=status&amp;format=txt'>TXT</a></small></p>"
+echo "<p><small>Export: advisories <a href='export.cgi?what=advisories&amp;format=csv'>CSV</a> / <a href='export.cgi?what=advisories&amp;format=txt'>TXT</a> · events (30 days) <a href='export.cgi?what=events&amp;format=csv'>CSV</a> / <a href='export.cgi?what=events&amp;format=txt'>TXT</a> · QTS settings check-up <a href='export.cgi?what=posture&amp;format=csv'>CSV</a> / <a href='export.cgi?what=posture&amp;format=txt'>TXT</a> · YARA matches <a href='export.cgi?what=yara&amp;format=csv'>CSV</a> / <a href='export.cgi?what=yara&amp;format=txt'>TXT</a> · disks <a href='export.cgi?what=disks&amp;format=csv'>CSV</a> / <a href='export.cgi?what=disks&amp;format=txt'>TXT</a> · internet exposure <a href='export.cgi?what=exposure&amp;format=txt'>TXT</a> · QTS components <a href='export.cgi?what=components&amp;format=csv'>CSV</a> / <a href='export.cgi?what=components&amp;format=txt'>TXT</a> · status <a href='export.cgi?what=status&amp;format=csv'>CSV</a> / <a href='export.cgi?what=status&amp;format=txt'>TXT</a></small></p>"
 echo "<p>$(btn notifytest 'Send test notification' '' 'Send a test message to every notification channel set up in notify.conf') <a style='color:var(--mut)' href='metrics.cgi'>metrics</a> · <a style='color:var(--mut)' href='status.cgi'>status.json</a></p></div>"
 echo "</main></body></html>"

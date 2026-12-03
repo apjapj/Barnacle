@@ -13,6 +13,7 @@
 #   posture                     run the security check-up now (posture.sh)
 #   quarantine list|release <id>|delete <id>
 #   advisories [check|list|components]  security advisories (CISA KEV, NVD, CERT/CC, QNAP) and QTS's components
+#   yara [check|full [paths]|hits|compile]   YARA scan with the full rule set
 #   disks [status|check|test short|test long]  disk health (SMART, self-tests, RAID)
 #   exposure [check|report]     is the NAS reachable from the internet? (connections, router UPnP, lookup)
 CONF=/etc/config/qpkg.conf
@@ -23,8 +24,8 @@ QPKG_ROOT=$(/sbin/getcfg $QPKG_NAME Install_Path -f $CONF)
 R=/opt/barnacle
 CRON=/etc/config/crontab
 TAG="#_Barnacle_QPKG_"
-TOOLS="clamscan clamdscan freshclam clamd clamconf clamdtop sigtool clambc clamsubmit smartctl"
-PRIVATE_TOOLS="curl aide"
+TOOLS="clamscan clamdscan freshclam clamd clamconf clamdtop sigtool clambc clamsubmit smartctl yara"
+PRIVATE_TOOLS="curl aide yarac"
 
 load_settings(){
     [ -f "$QPKG_ROOT/etc/barnacle.conf" ] || cp "$QPKG_ROOT/defaults/barnacle.conf" "$QPKG_ROOT/etc/"
@@ -34,6 +35,7 @@ load_settings(){
     : "${RANSOM_SCHEDULE=*/2 * * * *}" "${HEALTH_SCHEDULE=*/15 * * * *}"
     : "${POSTURE_SCHEDULE=0 7 * * 1}" "${DIGEST_SCHEDULE=30 7 * * *}" "${DIGEST=daily}"
     : "${ADVISORY_SCHEDULE=20 6 * * *}" "${EXPOSURE_SCHEDULE=40 6 * * *}"
+    : "${YARA_SCHEDULE=20 */6 * * *}" "${YARA_WITH_SCAN=yes}"
     : "${DISK_SCHEDULE=7 * * * *}" "${DISK_SHORT_TEST=0 3 * * 6}" "${DISK_LONG_TEST=30 1 * * *}"
 }
 
@@ -100,6 +102,8 @@ cron_set(){
         echo "$HEALTH_SCHEDULE $R/health.sh run >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$ADVISORY_SCHEDULE" ] && \
         echo "$ADVISORY_SCHEDULE $R/advisories.sh check >/dev/null 2>&1 $TAG" >> $CT
+    [ -n "$YARA_SCHEDULE" ] && \
+        echo "$YARA_SCHEDULE $R/yarascan.sh check >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$DISK_SCHEDULE" ] && \
         echo "$DISK_SCHEDULE $R/diskhealth.sh check >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$DISK_SCHEDULE" ] && [ -n "$DISK_SHORT_TEST" ] && \
@@ -153,6 +157,7 @@ start(){
         $R/bin/clamd || alert service-error "clamd failed to start, see $R/log/clamd.log"
     fi
     [ -n "$DISK_SCHEDULE" ] && ( $R/diskhealth.sh check >/dev/null 2>&1 & )
+    ( $R/yarascan.sh compile >/dev/null 2>&1 & )
     cron_set
     [ -f "$QPKG_ROOT/integrity/aide.db.gz" ] || [ -z "$INTEGRITY_SCHEDULE" ] || $R/guard.sh accept >/dev/null
     [ -s "$QPKG_ROOT/canary/manifest" ] || [ -z "$RANSOM_SCHEDULE" ] || $R/canary.sh deploy >/dev/null
@@ -243,6 +248,8 @@ scan(){
         *) alert scan-error "$tier scan finished with errors (code $rc), report: $out"; [ $tier = manual ] || heartbeat scan fail "error $rc";;
     esac
     ls -1t $QPKG_ROOT/log/scan-*.log 2>/dev/null | tail -n +31 | xargs rm -f
+    # the full YARA rule set over the same paths (rules ClamAV cannot load)
+    [ $tier != manual ] && [ "$YARA_WITH_SCAN" = yes ] && $R/yarascan.sh full $paths >/dev/null 2>&1
     return $rc
 }
 
@@ -346,10 +353,11 @@ case "$1" in
     advisories) shift; $R/advisories.sh "${1:-list}";;
     exposure) shift; load_settings; $R/exposure.sh "${1:-check}";;
     disks) shift; load_settings; $R/diskhealth.sh "${@:-status}";;
+    yara) shift; load_settings; $R/yarascan.sh "${@:-hits}";;
     notify) shift; $R/notify.sh "${@:-test}";;
     canary) shift; $R/canary.sh "${1:-status}";;
     health) $R/health.sh run; $R/health.sh summary;;
     posture) $R/posture.sh;;
     quarantine) shift; quarantine "$@";;
-    *) echo "Usage: $0 {start|stop|restart|status|update|sigs|integrity [check|accept]|scan [--monthly|paths]|notify test|digest|canary ...|health|posture|exposure [check|report]|disks [status|check|test short|long]|advisories [check|list|components]|quarantine ...|event category msg}"; exit 1;;
+    *) echo "Usage: $0 {start|stop|restart|status|update|sigs|integrity [check|accept]|scan [--monthly|paths]|notify test|digest|canary ...|health|posture|exposure [check|report]|disks [status|check|test short|long]|yara [check|full|hits|compile]|advisories [check|list|components]|quarantine ...|event category msg}"; exit 1;;
 esac

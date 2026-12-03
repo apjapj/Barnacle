@@ -154,6 +154,8 @@ check(){
         if grep -q '^smart=none' "$nf.tmp"; then rm -f "$nf.tmp"; echo "$dev||nosmart" >> "$D/current.new"; continue; fi
         mv "$nf.tmp" "$nf"
         echo "$dev|$(get serial "$nf" | tr -cd 'A-Za-z0-9._-')|read" >> "$D/current.new"
+        # history for the graphs: epoch|disk|serial|temp|realloc|pending|offline|crc
+        grep -q '^hours=' "$nf" && echo "$(now)|$dev|$(get serial "$nf" | tr -cd 'A-Za-z0-9._-')|$(get temp "$nf")|$(get realloc "$nf")|$(get pending "$nf")|$(get offline "$nf")|$(get crc "$nf")" >> "$D/history"
         compare "$dev" "$nf"
     done
     # a known disk that is gone (only for serials read before; standby disks are not "gone")
@@ -164,6 +166,11 @@ check(){
         done
     fi
     mv "$D/current.new" "$D/current"
+    # keep 90 days of history (pruned once a day)
+    if [ ! -f "$D/history.pruned" ] || [ $(( $(now) - $(stat -c %Y "$D/history.pruned") )) -gt 86400 ]; then
+        awk -F'|' -v c=$(( $(now) - 90*86400 )) '$1 >= c' "$D/history" > "$D/history.new" 2>/dev/null && mv "$D/history.new" "$D/history"
+        touch "$D/history.pruned"
+    fi
     # RAID
     raid > "$D/raid.new"
     while IFS='|' read -r name lvl n m st act fail; do
@@ -248,7 +255,45 @@ summary(){
     done < "$D/current" 2>/dev/null
 }
 
+# SVG line chart of one history column for every disk over the last N days
+#   svg <days> <column: temp|realloc|pending|offline|crc> <title>
+svg(){
+    days=${1:-7}; case $days in 1|7|30|90) ;; *) days=7;; esac
+    case $2 in temp) c=4;; realloc) c=5;; pending) c=6;; offline) c=7;; crc) c=8;; *) return 1;; esac
+    awk -F'|' -v from=$(( $(now) - days*86400 )) -v to=$(now) -v c=$c -v title="$3" -v days=$days '
+    BEGIN { W=640; H=220; L=40; Rm=10; T=26; B=30
+            split("#e8590c #1c7ed6 #2f9e44 #ae3ec9 #f59f00 #0ca678 #d6336c #5c7cfa #868e96 #fab005", col, " ") }
+    $1 >= from && $c ~ /^[0-9]+$/ {
+        d=$2; if (!(d in idx)) { idx[d]=++nd; name[nd]=d }
+        k=idx[d]; n[k]++; x[k,n[k]]=$1; y[k,n[k]]=$c
+        if (!seen || $c < lo) lo=$c; if (!seen || $c > hi) hi=$c; seen=1 }
+    END {
+        printf "<svg viewBox=\"0 0 %d %d\" width=\"100%%\" role=\"img\" aria-label=\"%s\" style=\"max-width:%dpx;font:11px sans-serif\">", W, H, title, W
+        printf "<text x=\"%d\" y=\"16\" fill=\"currentColor\" font-weight=\"bold\">%s</text>", L, title
+        if (!seen) { printf "<text x=\"%d\" y=\"%d\" fill=\"currentColor\" opacity=\".6\">no readings yet</text></svg>", L, H/2; exit }
+        if (hi == lo) { hi=lo+1; if (lo > 0) lo=lo-1 }
+        pad=(hi-lo)*0.1; lo2=lo-pad; if (lo >= 0 && lo2 < 0) lo2=0; hi2=hi+pad
+        pw=W-L-Rm; ph=H-T-B
+        # horizontal grid: 4 steps
+        for (i=0;i<=4;i++) { v=lo2+(hi2-lo2)*i/4; yy=T+ph-(v-lo2)/(hi2-lo2)*ph
+            printf "<line x1=\"%d\" x2=\"%d\" y1=\"%.1f\" y2=\"%.1f\" stroke=\"currentColor\" opacity=\".15\"/>", L, W-Rm, yy, yy
+            printf "<text x=\"%d\" y=\"%.1f\" text-anchor=\"end\" fill=\"currentColor\" opacity=\".7\">%s</text>", L-4, yy+4, (hi2-lo2 < 8 ? sprintf("%.1f",v) : sprintf("%d",v+0.5)) }
+        # time axis: day labels
+        step=(days<=1)?6*3600:(days<=7?86400:(days<=30?7*86400:30*86400))
+        for (tt=to; tt>=from; tt-=step) { xx=L+(tt-from)/(to-from)*pw
+            printf "<line x1=\"%.1f\" x2=\"%.1f\" y1=\"%d\" y2=\"%d\" stroke=\"currentColor\" opacity=\".1\"/>", xx, xx, T, T+ph
+            lab=(tt==to)?"now":sprintf("-%d%s", (to-tt)/(step<86400?3600:86400), (step<86400?"h":"d"))
+            printf "<text x=\"%.1f\" y=\"%d\" text-anchor=\"middle\" fill=\"currentColor\" opacity=\".7\">%s</text>", xx, H-B+14, lab }
+        for (k=1;k<=nd;k++) { pts=""
+            for (j=1;j<=n[k];j++) pts=pts sprintf("%.1f,%.1f ", L+(x[k,j]-from)/(to-from)*pw, T+ph-(y[k,j]-lo2)/(hi2-lo2)*ph)
+            printf "<polyline fill=\"none\" stroke=\"%s\" stroke-width=\"1.6\" points=\"%s\"><title>%s</title></polyline>", col[(k-1)%10+1], pts, name[k]
+            printf "<text x=\"%d\" y=\"%d\" fill=\"%s\">%s %s</text>", L+(k-1)*70, H-4, col[(k-1)%10+1], "\342\226\240", name[k] }
+        printf "</svg>"
+    }' "$D/history" 2>/dev/null
+}
+
 case "$1" in
+    svg) shift; svg "$@";;
     summary) summary;;
     check) check;;
     test) test_start "$2";;
