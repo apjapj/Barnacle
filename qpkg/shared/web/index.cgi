@@ -20,6 +20,7 @@ if [ "${REQUEST_METHOD:-GET}" = POST ]; then
         update)      ( $R/bin/freshclam --stdout --foreground >/dev/null 2>&1 & ); msg="Signature update started.";;
         integrity)   $R/guard.sh check >/dev/null 2>&1; msg="Integrity check done.";;
         accept)      $R/guard.sh accept >/dev/null 2>&1; msg="Current state recorded as the integrity baseline.";;
+        acceptupdate) $R/guard.sh check >/dev/null 2>&1; $R/guard.sh accept >/dev/null 2>&1; msg="Changes from the Barnacle update accepted; the integrity baseline is renewed.";;
         posture)     $R/posture.sh >/dev/null 2>&1; msg="Security check-up done.";;
         rearm)       $R/canary.sh rearm >/dev/null 2>&1; msg="Canaries re-armed.";;
         resume)      $R/canary.sh resume >/dev/null 2>&1; msg="File sharing resumed and canaries re-armed.";;
@@ -65,6 +66,11 @@ pre{white-space:pre-wrap;font-size:12px;max-height:320px;overflow:auto;margin:0}
 <h1>Barnacle on $(hostname) <small style="color:var(--mut);font-weight:normal">$barnacle_version · ClamAV $version</small></h1>
 H
 [ -n "$msg" ] && echo "<div class=msg>$(echo "$msg" | html)</div>"
+UP=$QPKG_ROOT/integrity/update-pending
+if [ -f "$UP" ]; then
+    uv=$(sed -n 's/^version=//p' "$UP" | tr -cd '0-9.'); fv=$(sed -n 's/^from=//p' "$UP" | tr -cd '0-9.')
+    echo "<div class=msg style='border-color:var(--warn)'><b>Barnacle was updated${fv:+ from $fv} to $uv.</b> The update changed QTS's app list (its own entry in <code>qpkg.conf</code>) and Barnacle's snapshot of installed apps. Please confirm, so the integrity watchdog uses the new state as its baseline. Until then the nightly check reports these changes as information and warns only about anything else.<p>$(btn acceptupdate 'Accept update changes' '' 'Run an integrity check, then record the current state as the new baseline') <a href='export.cgi?what=integrity&amp;format=txt'>Review the latest integrity report</a> · $(btn integrity 'Check system files now' '' 'Run the integrity check now so the report is up to date')</p></div>"
+fi
 [ "$canary_tripped" = 1 ] && echo "<div class=msg style='border-color:var(--bad)'><b>Ransomware canary tripped.</b><pre>$(tail -5 $QPKG_ROOT/canary/tripped | html)</pre>$(btn rearm 'Re-arm canaries' '' 'After checking it was a false alarm: put fresh canary files in every share and start watching again') $( [ -f $QPKG_ROOT/canary/sharing-stopped ] && btn resume 'Resume file sharing' '' 'Restart SMB, AFP, NFS and FTP, which were stopped by the ransomware alarm')</div>"
 cat <<H
 <div class=grid>

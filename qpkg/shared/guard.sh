@@ -81,6 +81,10 @@ self_files(){
         [ -f "$f" ] && [ ! -L "$f" ] && echo "$f"
     done
 }
+# fingerprint of qpkg.conf *without* Barnacle's own section: lets the nightly check tell
+# Barnacle's own update apart from changes to other apps
+others_hash(){ awk '/^\[/{f=($0=="[Barnacle]")} !f' /etc/config/qpkg.conf | sha256sum | cut -c1-64; }
+
 self_snapshot(){
     self_files | while IFS= read -r f; do echo "$(sha256sum "$f" | cut -d' ' -f1) ${f#$QPKG_ROOT/}"; done
     # the web link and the command links must point into Barnacle
@@ -88,6 +92,7 @@ self_snapshot(){
     echo "link opt $(readlink /opt/barnacle 2>/dev/null)"
 }
 self_accept(){
+    [ -f "$I/self.version" ] && cp "$I/self.version" "$I/self.version.prev"
     self_snapshot > "$I/self.sha256.new" && mv "$I/self.sha256.new" "$I/self.sha256"
     rm -f "$I/self.alerted"
     cat "$QPKG_ROOT/BARNACLE_VERSION" > "$I/self.version" 2>/dev/null
@@ -102,7 +107,14 @@ self_check(){
     if [ "$v" != "$(cat "$I/self.version" 2>/dev/null)" ]; then
         # package upgrade: QTS records the installed version in qpkg.conf; both must agree
         if [ "$(/sbin/getcfg Barnacle Version -f /etc/config/qpkg.conf)" = "$v" ]; then
-            self_accept; alert integrity-ok "Barnacle updated to $v; its own fingerprint list was renewed"; return 0
+            self_accept
+            # the update changed QTS's app list (qpkg.conf) and Barnacle's own state snapshot; ask the
+            # user to confirm instead of accepting silently (QTS offers no prompt during an update)
+            if [ -f "$I/aide.db.gz" ] && [ ! -f "$I/update-pending" ]; then
+                { echo "version=$v"; echo "from=$(cat "$I/self.version.prev" 2>/dev/null)"; echo "time=$(date +%s)"; } > "$I/update-pending"
+                alert update-review "Barnacle was updated to $v. Please confirm the integrity baseline on the status page (button 'Accept update changes'); until then the nightly check reports Barnacle's own update changes as information only."
+            fi
+            return 0
         fi
         alert integrity "Barnacle's version file says $v but QTS has $(/sbin/getcfg Barnacle Version -f /etc/config/qpkg.conf) installed"
     fi
@@ -133,6 +145,8 @@ accept(){
     if [ $rc -ne 0 ] || [ ! -f "$I/aide.db.new.gz" ]; then echo "aide --init failed ($rc)"; alert integrity "baseline could not be created"; exit 1; fi
     mv "$I/aide.db.new.gz" "$I/aide.db.gz"
     date '+%F %T' > "$I/baseline-date"
+    others_hash > "$I/qpkgconf-others.sha256"
+    rm -f "$I/update-pending"
     self_accept
     touch "$I/initialized"
     alert integrity-ok "baseline recorded"
@@ -163,7 +177,28 @@ check(){
     if [ -n "$procs" ]; then
         alert process "suspicious process(es) running: $(echo "$procs" | head -3 | tr -s " " | tr "\n" ";"), report: $rep"
     fi
-    if [ -n "$statediff" ] || [ "$naide" -gt 0 ]; then
+    # after a Barnacle update awaiting confirmation: changes the update itself causes are information
+    expected=""; unexpected_state=$statediff; unexpected_files=$(grep -E '^[fdl][^:]*: /' "$rep" | sed 's|^[^:]*: ||')
+    if [ -f "$I/update-pending" ]; then
+        uv=$(sed -n 's/^version=//p' "$I/update-pending")
+        # state: apps.txt may differ only in Barnacle's own line
+        if diff "$BL/apps.txt" "$ST/apps.txt" 2>/dev/null | grep -E '^[<>]' | grep -qv '^[<>] \[Barnacle\]'; then :; else
+            unexpected_state=$(echo "$statediff" | tr ' ' '\n' | grep -vx 'apps.txt' | tr '\n' ' ' | sed 's/ *$//'); expected="$expected app list;"; fi
+        # files: qpkg.conf counts as expected only if nothing outside Barnacle's section changed;
+        # Barnacle's own state snapshot of the app list follows the line above
+        qc=$(readlink -f /etc/config/qpkg.conf)
+        if [ "$(others_hash)" = "$(cat "$I/qpkgconf-others.sha256" 2>/dev/null)" ]; then
+            unexpected_files=$(echo "$unexpected_files" | grep -vxF "$qc"); expected="$expected qpkg.conf (Barnacle section);"
+        fi
+        case $expected in *"app list"*) unexpected_files=$(echo "$unexpected_files" | grep -vxF "$(readlink -f "$ST")/apps.txt");; esac
+        naide=$(echo "$unexpected_files" | grep -c '^/'); statediff=$unexpected_state
+        aidesum=$(echo "$unexpected_files" | grep '^/' | head -8 | tr '\n' ' ')
+        echo; echo "== Barnacle $uv update (awaiting confirmation): expected changes:${expected:- none}" >> "$rep"
+    fi
+    if [ -z "$statediff" ] && [ "$naide" -eq 0 ] && [ -f "$I/update-pending" ]; then
+        alert integrity-pending "only changes from the Barnacle $uv update; please confirm them on the status page ('Accept update changes'). Report: $rep"
+        status=0
+    elif [ -n "$statediff" ] || [ "$naide" -gt 0 ]; then
         alert integrity "changes since baseline (${statediff:+state: $statediff}${naide:+files: $naide $aidesum}), report: $rep. If expected run: /opt/barnacle/barnacle.sh integrity accept"
         status=1
     else

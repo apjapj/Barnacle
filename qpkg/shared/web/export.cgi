@@ -4,12 +4,13 @@
 #   export.cgi?what=events&format=csv|txt       Barnacle's event log (last 30 days)
 #   export.cgi?what=posture&format=txt|csv      latest QTS settings check-up
 #   export.cgi?what=status&format=txt|csv       current status values
+#   export.cgi?what=integrity&format=txt|csv    latest integrity check report
 . "$(dirname "$0")/common.sh"
 if ! qts_admin "$(cookie NAS_SID)"; then
     printf 'Status: 403 Forbidden\r\nContent-Type: text/plain\r\n'; security_headers; printf '\r\nforbidden\n'; exit 0
 fi
 what=$(param what "${QUERY_STRING:-}"); fmt=$(param format "${QUERY_STRING:-}")
-case $what in advisories|events|posture|status) ;; *) what=status;; esac
+case $what in advisories|events|posture|status|integrity) ;; *) what=status;; esac
 case $fmt in csv|txt) ;; *) fmt=txt;; esac
 host=$(hostname | tr -cd 'A-Za-z0-9_-')
 name="barnacle-$host-$what-$(date +%Y%m%d-%H%M).$fmt"
@@ -57,6 +58,14 @@ posture)
         row id finding
         sed -n 's/^- \[\([a-z0-9-]*\)\] \(.*\)$/\1|\2/p' "$p" | while IFS='|' read -r id f; do row "$id" "$f"; done
     else cat "$p"; fi;;
+integrity)
+    i=$(ls -1t $QPKG_ROOT/log/integrity-*.log 2>/dev/null | head -1)
+    if [ -z "$i" ]; then echo "No integrity check has run yet."
+    elif [ $fmt = csv ]; then
+        row type path
+        sed -n '/== State differences/,/== File changes/p' "$i" | grep -E '^[<>]' | while IFS= read -r l; do row state "$l"; done
+        grep -E '^[fdl][^:]*: /' "$i" | sed 's|^[^:]*: ||' | while IFS= read -r l; do row file "$l"; done
+    else cat "$i"; fi;;
 status)
     if [ $fmt = csv ]; then
         row key value

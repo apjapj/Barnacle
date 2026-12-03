@@ -150,6 +150,11 @@ Targets were taken from the paths inside QNAP Malware Remover's own modules, plu
 | Installed apps (name, version, enabled), users, listening ports, UPnP forwards | text diff |
 | Programs running from `/tmp`, `/var/tmp`, `/dev/shm` or a deleted file; miner-like names | live, no baseline |
 
+After Barnacle updates itself (for example through App Center), it asks you to confirm the
+changes the update made to QTS's app list: a notice, and a banner on the status page with
+**Accept update changes**. Until you confirm, the nightly check reports those changes as
+information only, and still warns about anything else, including other apps' entries changing.
+
 AIDE checks content, owner and permissions only: the QTS root file system is rebuilt in RAM at
 every boot, so inode and time stamps change each boot.
 
