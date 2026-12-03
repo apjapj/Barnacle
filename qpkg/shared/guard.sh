@@ -171,7 +171,8 @@ check(){
         echo; echo "== Processes"
     } > "$rep"
     procs=$(process_check); echo "${procs:-  none suspicious}" >> "$rep"
-    statediff=$(diff -rq "$BL" "$ST" 2>/dev/null | sed "s|$BL/||;s|$ST/||" | awk '{print $NF}' | tr '\n' ' ')
+    # names of the state files that differ ("Files <bl>/x and <st>/x differ", "Only in <dir>: x")
+    statediff=$(diff -rq "$BL" "$ST" 2>/dev/null | sed -n -e "s|^Files $BL/\(.*\) and .* differ\$|\1|p" -e 's|^Only in [^:]*: ||p' | tr '\n' ' ' | sed 's/ *$//')
     aidesum=$(grep -E '^[fdl][^:]*: /' "$rep" | sed 's|^[^:]*: ||' | head -8 | tr '\n' ' ')
     naide=$(grep -cE '^(f|d|l)[^:]*: ' "$rep")
     if [ -n "$procs" ]; then
@@ -182,7 +183,8 @@ check(){
     if [ -f "$I/update-pending" ]; then
         uv=$(sed -n 's/^version=//p' "$I/update-pending")
         # state: apps.txt may differ only in Barnacle's own line
-        if diff "$BL/apps.txt" "$ST/apps.txt" 2>/dev/null | grep -E '^[<>]' | grep -qv '^[<>] \[Barnacle\]'; then :; else
+        # (BusyBox diff writes unified format: changed lines start with - or +; ---/+++ are headers)
+        if diff "$BL/apps.txt" "$ST/apps.txt" 2>/dev/null | grep -E '^[-+]([^-+]|$)' | grep -qvE '^[-+]\[Barnacle\] '; then :; else
             unexpected_state=$(echo "$statediff" | tr ' ' '\n' | grep -vx 'apps.txt' | tr '\n' ' ' | sed 's/ *$//'); expected="$expected app list;"; fi
         # files: qpkg.conf counts as expected only if nothing outside Barnacle's section changed;
         # Barnacle's own state snapshot of the app list follows the line above
@@ -199,7 +201,7 @@ check(){
         alert integrity-pending "only changes from the Barnacle $uv update; please confirm them on the status page ('Accept update changes'). Report: $rep"
         status=0
     elif [ -n "$statediff" ] || [ "$naide" -gt 0 ]; then
-        alert integrity "changes since baseline (${statediff:+state: $statediff}${naide:+files: $naide $aidesum}), report: $rep. If expected run: /opt/barnacle/barnacle.sh integrity accept"
+        alert integrity "changes since baseline (${statediff:+state: $statediff; }files: $naide${aidesum:+ $aidesum}), report: $rep. If expected run: /opt/barnacle/barnacle.sh integrity accept"
         status=1
     else
         [ -z "$procs" ] && alert integrity-ok "no changes"

@@ -63,7 +63,7 @@ integrity)
     if [ -z "$i" ]; then echo "No integrity check has run yet."
     elif [ $fmt = csv ]; then
         row type path
-        sed -n '/== State differences/,/== File changes/p' "$i" | grep -E '^[<>]' | while IFS= read -r l; do row state "$l"; done
+        sed -n '/== State differences/,/== File changes/p' "$i" | grep -E '^[-+]([^-+]|$)' | while IFS= read -r l; do row state "$l"; done
         grep -E '^[fdl][^:]*: /' "$i" | sed 's|^[^:]*: ||' | while IFS= read -r l; do row file "$l"; done
     else cat "$i"; fi;;
 status)

@@ -104,7 +104,7 @@ $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$upd
 H
 i=$(ls -1t $QPKG_ROOT/log/integrity-*.log 2>/dev/null | head -1)
 if [ -n "$i" ] && [ $(( integrity_changes + integrity_state_changes )) -gt 0 ]; then
-    echo "<div class=card style='margin-top:12px'><h2>Integrity changes</h2><pre>$( { sed -n '/== State differences/,/== File changes/p' "$i" | grep -E '^[<>]|^[0-9]'; grep -E '^[fdl][^:]*: /' "$i"; } | head -60 | html)</pre></div>"
+    echo "<div class=card style='margin-top:12px'><h2>Integrity changes</h2><pre>$( { sed -n '/== State differences/,/== File changes/p' "$i" | grep -E '^[-+]([^-+]|$)|^[0-9]'; grep -E '^[fdl][^:]*: /' "$i"; } | head -60 | html)</pre></div>"
 fi
 A=$QPKG_ROOT/run/advisories/relevant
 if [ -s "$A" ]; then
