@@ -174,9 +174,13 @@ update_check(){ # once a day
     [ "${UPDATE_CHECK:-yes}" = yes ] || return 0
     [ $(( $(now) - $(stat -c %Y "$ST/update.checked" 2>/dev/null || echo 0) )) -lt 86400 ] && return 0
     touch "$ST/update.checked"
-    if [ -n "${UPDATE_CHECK_URL:-}" ]; then   # GitHub "releases/latest" API URL of Barnacle
+    if [ -n "${UPDATE_CHECK_URL:-}" ]; then   # Barnacle's GitHub "releases/latest" page
         what=Barnacle; cur=$(cat $QPKG_ROOT/BARNACLE_VERSION)
-        latest=$($R/bin/curl -fsSL -m 30 --proto =https --proto-redir =https "$UPDATE_CHECK_URL" 2>/dev/null | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"v\{0,1\}\([^"]*\)"$/\1/')
+        # The page redirects to .../releases/tag/vX.Y.Z. This avoids GitHub's API, which allows only
+        # 60 anonymous requests per hour per public IP (shared by every device behind the router).
+        u=$UPDATE_CHECK_URL
+        case $u in https://api.github.com/repos/*/releases/latest) u=https://github.com/${u#https://api.github.com/repos/};; esac
+        latest=$($R/bin/curl -sS -o /dev/null -m 30 --proto =https -w '%{redirect_url}' "$u" 2>/dev/null | sed -n 's|.*/releases/tag/v\{0,1\}\([0-9.]*\)$|\1|p')
     else
         what=ClamAV; cur=$(cat $QPKG_ROOT/VERSION)
         latest=$($R/bin/curl -fsSL -m 30 --proto =https --proto-redir =https -A Mozilla/5.0 https://www.clamav.net/downloads 2>/dev/null | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | sort -uV | tail -1)
