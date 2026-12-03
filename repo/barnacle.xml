@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Barnacle app repository feed for QTS App Center.
-  Add it once in App Center: Settings (gear) > App Repository > Add, with the raw URL of this file:
+  On QTS 4.x add the local relay instead (QTS's wget cannot reach GitHub):
+    http://127.0.0.1:58080/cgi-bin/qpkg/Barnacle/repo.cgi   (port: see Barnacle's status page)
+  On QTS 5 this file's raw URL can be used directly:
     https://raw.githubusercontent.com/apjapj/Barnacle/main/repo/barnacle.xml
   App Center then shows the description below and offers updates when a new version is listed.
   Update <version>, <publishedDate>, <location> and <cachechk> for every release.
 -->
 <plugins>
-  <cachechk>20261203172511</cachechk>
+  <cachechk>20261203174024</cachechk>
   <item>
     <name><![CDATA[Barnacle]]></name>
     <internalName>Barnacle</internalName>
@@ -25,12 +27,12 @@
     <language><![CDATA[English]]></language>
     <maintainer><![CDATA[Barnacle contributors]]></maintainer>
     <publishedDate>2026/12/03</publishedDate>
-    <version>0.1.7</version>
+    <version>0.1.8</version>
     <volumeSelect>0</volumeSelect>
     <fwVersion>4.3.0</fwVersion>
     <platform>
       <platformID>TS-NASX86</platformID>
-      <location>https://github.com/apjapj/Barnacle/releases/download/v0.1.7/Barnacle_0.1.7.qpkg</location>
+      <location>https://github.com/apjapj/Barnacle/releases/download/v0.1.8/Barnacle_0.1.8.qpkg</location>
     </platform>
   </item>
 </plugins>
