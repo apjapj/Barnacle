@@ -258,6 +258,20 @@ and the mail milter.
 - `make-qpkg.sh` – build, package, and fetch the `.qpkg`
 - `docs/integrations.md` – alerting and monitoring setup with curl examples
 
+## Thank you, ClamAV team
+
+Barnacle exists because of [ClamAV](https://www.clamav.net/). A heartfelt thank you to the
+ClamAV developers at Cisco Talos and to the many community contributors who have built,
+maintained and shared this open-source antivirus engine for more than two decades. Your work
+brings free, dependable malware protection to Linux, BSD, macOS, Windows and countless servers,
+mail gateways and appliances, and the signature updates you publish every day keep millions of
+systems safer. Keeping ClamAV open, portable and up to date, release after release, is what made
+it possible to give older QNAP machines a current engine again. Thank you!
+
+If Barnacle helps you, please consider supporting ClamAV too: report false positives and missed
+detections through [their submission pages](https://www.clamav.net/reports/fp), and contribute
+on [GitHub](https://github.com/Cisco-Talos/clamav).
+
 ## Licence
 
 GPL-2.0 (see [LICENSE](LICENSE)). Bundled components keep their own licences, see
