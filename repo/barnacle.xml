@@ -9,7 +9,7 @@
   Update <version>, <publishedDate>, <location> and <cachechk> for every release.
 -->
 <plugins>
-  <cachechk>20261203220618</cachechk>
+  <cachechk>20261203223708</cachechk>
   <item>
     <name><![CDATA[Barnacle]]></name>
     <internalName>Barnacle</internalName>
@@ -27,12 +27,12 @@
     <language><![CDATA[English]]></language>
     <maintainer><![CDATA[Barnacle contributors]]></maintainer>
     <publishedDate>2026/12/03</publishedDate>
-    <version>0.1.19</version>
+    <version>0.1.20</version>
     <volumeSelect>0</volumeSelect>
     <fwVersion>4.3.0</fwVersion>
     <platform>
       <platformID>TS-NASX86</platformID>
-      <location>https://github.com/apjapj/Barnacle/releases/download/v0.1.19/Barnacle_0.1.19.qpkg</location>
+      <location>https://github.com/apjapj/Barnacle/releases/download/v0.1.20/Barnacle_0.1.20.qpkg</location>
     </platform>
   </item>
 </plugins>

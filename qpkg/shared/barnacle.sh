@@ -199,6 +199,11 @@ scan(){
     elif [ $# -gt 0 ]; then tier=manual; paths=$*
     else paths=$SCAN_PATHS; fi
     [ -n "$paths" ] || { echo "no paths to scan"; exit 1; }
+    # /share/<name> are symlinks to the volume; clamd does not follow a symlinked start folder
+    # (it scanned nothing), so pass the real paths
+    real=""; for p in $paths; do r=$(readlink -f -- "$p" 2>/dev/null) && [ -e "$r" ] && real="$real $r"; done
+    paths=${real# }
+    [ -n "$paths" ] || { echo "none of the scan paths exist"; alert scan-error "$tier scan: none of the paths exist"; exit 1; }
     lock=$QPKG_ROOT/run/scan.lock
     # one scan at a time; a scheduled scan waits (up to 24 h) for a running one to finish
     waited=0

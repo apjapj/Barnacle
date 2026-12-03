@@ -66,7 +66,9 @@ scan_list(){ # label
 # never scan Barnacle itself (its rule files match their own strings) or snapshot/recycle folders
 EXCL='/\.qpkg/Barnacle(/|$)|/@Recycle/|/@Recently-Snapshot/|/\.@__thumb/|/\.@__qini|/\.streams/|/@Snapshot/'
 
-paths_default(){ echo "${YARA_PATHS:-$SCAN_PATHS $SCAN_MONTHLY_PATHS}"; }
+# real paths: /share/<name> are symlinks, and find does not descend into a symlinked start folder
+realpaths(){ for p in "$@"; do r=$(readlink -f -- "$p" 2>/dev/null) && [ -d "$r" ] && echo "$r"; done | sort -u | tr '\n' ' '; }
+paths_default(){ realpaths ${YARA_PATHS:-$SCAN_PATHS $SCAN_MONTHLY_PATHS}; }
 
 check(){
     compile || [ -f "$RULES" ] || return 1
@@ -77,7 +79,7 @@ check(){
         find /tmp /dev/shm /var/tmp -xdev -type f -size -${MAXKB}k 2>/dev/null
         if [ -f "$m" ]; then
             # shellcheck disable=SC2046
-            find $(paths_default) /share/CACHEDEV*_DATA/.qpkg -xdev -type f -newer "$m" -size -${MAXKB}k 2>/dev/null
+            find $(paths_default) $(realpaths /share/CACHEDEV*_DATA/.qpkg) -xdev -type f -newer "$m" -size -${MAXKB}k 2>/dev/null
         fi
     } | grep -vE "$EXCL" | sort -u | scan_list "6-hourly check" > "$Y/files"
     mv "$t" "$m"
@@ -88,7 +90,8 @@ check(){
 
 full(){
     compile || [ -f "$RULES" ] || return 1
-    p=${*:-$(paths_default)}; [ -n "$(echo $p)" ] || { echo "no paths"; return 1; }
+    if [ $# -gt 0 ]; then p=$(realpaths "$@"); else p=$(paths_default); fi
+    [ -n "$(echo $p)" ] || { echo "no paths"; return 1; }
     # shellcheck disable=SC2086
     n=$(find $p -xdev -type f -size -${MAXKB}k 2>/dev/null | grep -vE "$EXCL" | scan_list "full scan")
     now > "$Y/last_full"
