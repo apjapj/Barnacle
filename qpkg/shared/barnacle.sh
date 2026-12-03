@@ -66,6 +66,13 @@ setup(){
         tok=$(head -c 64 /dev/urandom | sha256sum | cut -c1-40)
         sed -i "s|^METRICS_TOKEN=\"\"|METRICS_TOKEN=\"$tok\"|" "$QPKG_ROOT/etc/notify.conf"
     fi
+    # App Center: if Barnacle's repository is registered (App Center > Settings > App Repository),
+    # mark this installation as coming from it, so App Center offers updates from that store
+    # (a manually installed package otherwise counts as QNAP's and its updates fail)
+    if [ -f /etc/config/3rd_pkg_v2.conf ] && [ -z "$(/sbin/getcfg $QPKG_NAME store -f $CONF)" ]; then
+        sid=$(awk -F' = ' '/^\[/{sec=substr($0,2,length($0)-2)} /^u = .*(Barnacle\/repo\.cgi|apjapj\/Barnacle)/{print sec; exit}' /etc/config/3rd_pkg_v2.conf)
+        case $sid in ''|*[!0-9a-f]*) ;; *) /sbin/setcfg $QPKG_NAME store "$sid" -f $CONF;; esac
+    fi
     # status page, metrics and JSON under the QTS web server: /cgi-bin/qpkg/Barnacle/
     [ -d /home/httpd/cgi-bin/qpkg ] && ln -sfn "$QPKG_ROOT/web" /home/httpd/cgi-bin/qpkg/$QPKG_NAME
 }

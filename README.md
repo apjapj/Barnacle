@@ -52,6 +52,16 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
    baseline. Open **Barnacle** in App Center for the status page.
 4. Edit `/opt/barnacle/etc/barnacle.conf` (what to scan and when) and
    `/opt/barnacle/etc/notify.conf` (where alerts go), then `/opt/barnacle/barnacle.sh restart`.
+5. Optional, for updates through App Center: **App Center → ⚙ → App Repository → Add**, name
+   `Barnacle`, URL as shown at the bottom of Barnacle's status page, normally
+   `http://127.0.0.1:58080/cgi-bin/qpkg/Barnacle/repo.cgi`. Then restart Barnacle once (it links
+   itself to the repository) and use **Update** in the **Barnacle** store in App Center's sidebar.
+
+   Why the local address: QTS 4.x cannot download from GitHub itself (its built-in `wget` only
+   speaks old TLS versions). Barnacle relays the feed and the packages with its own modern curl and
+   checks every package against the release's `SHA256SUMS` before App Center receives it.
+   On QTS 5 the GitHub feed URL
+   `https://raw.githubusercontent.com/apjapj/Barnacle/main/repo/barnacle.xml` can be used directly.
 
 **Canary files**: Barnacle places two files named `!000-canary-do-not-touch-<id>.docx` and
 `zzz-canary-do-not-touch-<id>.xlsx` in each scanned share (`<id>` is random per install). Leave them alone; touching them raises a
