@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Barnacle app repository feed for QTS App Center.
+  Add it once in App Center: Settings (gear) > App Repository > Add, with the raw URL of this file:
+    https://raw.githubusercontent.com/apjapj/Barnacle/main/repo/barnacle.xml
+  App Center then shows the description below and offers updates when a new version is listed.
+  Update <version>, <publishedDate>, <location> and <cachechk> for every release.
+-->
+<plugins>
+  <cachechk>20261203160000</cachechk>
+  <item>
+    <name><![CDATA[Barnacle]]></name>
+    <internalName>Barnacle</internalName>
+    <category>Security</category>
+    <type>Security</type>
+    <changeLog>https://github.com/apjapj/Barnacle/releases</changeLog>
+    <description><![CDATA[Unofficial ClamAV-based antivirus, ransomware early warning and integrity watchdog for older QNAP NAS models that no longer get QTS updates.</BR></BR>- Current ClamAV engine with automatic signature updates, plus YARA Forge and SaneSecurity signatures.</BR>- Scheduled weekly and monthly scans with quarantine.</BR>- Ransomware early warning: canary files, ransom-note detection and SMB delete/rename bursts.</BR>- Integrity watchdog (AIDE plus QNAP checks: autorun.sh, crontab, apps, users, ports).</BR>- Weekly security check-up of QTS settings.</BR>- Alerts to the QTS event log, ntfy, Mattermost, e-mail, Home Assistant, webhooks and Prometheus.</BR></BR>Not affiliated with Cisco (ClamAV) or QNAP.]]></description>
+    <developer><![CDATA[Barnacle contributors]]></developer>
+    <developerLink><![CDATA[https://github.com/apjapj/Barnacle]]></developerLink>
+    <forumLink><![CDATA[https://github.com/apjapj/Barnacle/issues]]></forumLink>
+    <tutorialLink><![CDATA[https://github.com/apjapj/Barnacle#readme]]></tutorialLink>
+    <icon80>https://raw.githubusercontent.com/apjapj/Barnacle/main/qpkg/icons/Barnacle_80.gif</icon80>
+    <icon100>https://raw.githubusercontent.com/apjapj/Barnacle/main/assets/icon-100.png</icon100>
+    <snapshot>https://raw.githubusercontent.com/apjapj/Barnacle/main/assets/banner.png</snapshot>
+    <language><![CDATA[English]]></language>
+    <maintainer><![CDATA[Barnacle contributors]]></maintainer>
+    <publishedDate>2026/12/03</publishedDate>
+    <version>0.1.1</version>
+    <volumeSelect>0</volumeSelect>
+    <fwVersion>4.3.0</fwVersion>
+    <platform>
+      <platformID>TS-NASX86</platformID>
+      <location>https://github.com/apjapj/Barnacle/releases/download/v0.1.1/Barnacle_0.1.1.qpkg</location>
+    </platform>
+  </item>
+</plugins>
