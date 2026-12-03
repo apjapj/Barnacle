@@ -39,8 +39,9 @@ mentions_installed(){ # $1 = description; prints the first installed app name it
     return 1
 }
 
-record(){ # source id severity summary  (new relevant item)
-    echo "$(date '+%F')|$1|$2|$3|$4" >> "$REL"
+record(){ # source id severity summary [published YYYY-MM-DD]  (new relevant item)
+    d=$5; case $d in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) d=$(date '+%F');; esac
+    echo "$d|$1|$2|$3|$4" >> "$REL"
 }
 
 # --- CISA KEV -------------------------------------------------------------------------------
@@ -66,10 +67,10 @@ kev(){
         [ "$r" = Known ] && s="$s (used in ransomware campaigns)"
         # first run: list what CISA added in the last year, without alerting
         if [ -n "$FIRST" ]; then
-            case $d in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) [ "$d" \> "$(date -d "@$(( $(now) - 365*86400 ))" '+%F')" ] && record kev "$id" EXPLOITED "$s (added to KEV $d)";; esac
+            case $d in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) [ "$d" \> "$(date -d "@$(( $(now) - 365*86400 ))" '+%F')" ] && record kev "$id" EXPLOITED "$s" "$d";; esac
             continue
         fi
-        record kev "$id" EXPLOITED "$s"
+        record kev "$id" EXPLOITED "$s" "$d"
         alert advisory-kev "actively exploited QNAP vulnerability added to CISA KEV: $id $s. Check the QNAP advisory; QTS 4.x may have no fix, so keep the NAS off the internet."
     done < "$TMP/kev.qnap"
     rm -f "$TMP/kev.qnap"
@@ -95,10 +96,11 @@ nvd(){
         seen "nvd:$id" && continue
         echo "nvd:$id" >> "$SEEN"
         sev=$(echo "$l" | grep -oE '"baseSeverity":"[A-Z]+"' | head -1 | cut -d'"' -f4)
+        pub=$(echo "$l" | grep -oE '"published":"[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -1 | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         desc=$(echo "$l" | grep -oE '"lang":"en","value":"([^"\\]|\\.)*"' | head -1 | sed 's/^"lang":"en","value":"//; s/"$//' | clean 400)
         hit=$(mentions_installed "$desc") || continue
-        [ -n "$FIRST" ] && { record nvd "$id" "${sev:-?}" "$(echo "$desc" | cut -c1-200)"; continue; }
-        record nvd "$id" "${sev:-?}" "$(echo "$desc" | cut -c1-200)"
+        [ -n "$FIRST" ] && { record nvd "$id" "${sev:-?}" "$(echo "$desc" | cut -c1-200)" "$pub"; continue; }
+        record nvd "$id" "${sev:-?}" "$(echo "$desc" | cut -c1-200)" "$pub"
         cat=advisory; [ "$sev" = CRITICAL ] && cat=advisory-critical
         alert $cat "new QNAP advisory $id (${sev:-severity unknown}) mentions $hit: $(echo "$desc" | cut -c1-220) https://nvd.nist.gov/vuln/detail/$id"
     done < "$TMP/nvd.lines"
@@ -118,7 +120,8 @@ cert(){
         seen "cert:$id" && continue
         echo "cert:$id" >> "$SEEN"
         t=$(echo "$e" | sed -n 's/.*<title[^>]*>\([^<]*\)<\/title>.*/\1/p' | clean 200)
-        record cert "$id" NOTE "$t"
+        pub=$(echo "$e" | grep -oE '<(published|updated)>[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -1 | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        record cert "$id" NOTE "$t" "$pub"
         [ -n "$FIRST" ] && continue
         alert advisory "CERT/CC vulnerability note $id mentions QNAP/QTS: $t https://kb.cert.org/vuls/id/$vu/"
     done < "$TMP/cert.hits"

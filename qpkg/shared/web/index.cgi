@@ -33,6 +33,10 @@ fi
 while IFS= read -r line; do case $line in [a-z]*=*) export "$line";; esac; done <<EOF
 $($R/health.sh vars)
 EOF
+# when <cron schedule>: "Sun 02:30", "1st 03:30", "daily 04:15"
+when(){ echo "$1" | awk '{m=$1; h=$2; d=$3; w=$5; t=sprintf("%02d:%02d", h, m)
+    split("Sun Mon Tue Wed Thu Fri Sat", W, " ")
+    if (w != "*" && w ~ /^[0-6]$/) print W[w+1] " " t; else if (d != "*") print (d==1?"1st":d) " " t; else print "daily " t}'; }
 ts(){ [ "${1:-0}" -gt 0 ] 2>/dev/null && date -d "@$1" '+%F %H:%M' || echo never; }
 badge(){ case $1 in ok) c=ok;; warn) c=warn;; *) c=bad;; esac; echo "<span class='b $c'>$2</span>"; }
 # btn <action> <label> [arg] [tooltip]
@@ -48,7 +52,12 @@ body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans
 main{max-width:1000px;margin:0 auto;padding:16px}h1{font-size:20px;margin:4px 0 12px}h2{font-size:15px;margin:0 0 8px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
-table{width:100%;border-collapse:collapse}td{padding:3px 0;vertical-align:top}td:first-child{color:var(--mut);width:48%}
+table{width:100%;border-collapse:collapse}td{padding:4px 0;vertical-align:top}
+table.kv td:first-child{color:var(--mut);white-space:nowrap;width:1%;padding-right:16px}
+table.kv td:last-child{overflow-wrap:anywhere}
+table.list td{padding:6px 12px 6px 0;border-top:1px solid var(--line)} table.list td:first-child{width:34%;overflow-wrap:anywhere}
+.b{white-space:nowrap;margin:1px 4px 1px 0}
+.card p{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0} .card p form{display:block} button{margin:0}
 .b{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;color:#fff}.ok{background:var(--ok)}.warn{background:var(--warn)}.bad{background:var(--bad)}
 button{font:inherit;padding:4px 10px;margin:2px 4px 2px 0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
 pre{white-space:pre-wrap;font-size:12px;max-height:320px;overflow:auto;margin:0}.msg{padding:8px 12px;border-radius:6px;background:var(--card);border-left:4px solid var(--ok);margin-bottom:12px}
@@ -59,7 +68,7 @@ H
 [ "$canary_tripped" = 1 ] && echo "<div class=msg style='border-color:var(--bad)'><b>Ransomware canary tripped.</b><pre>$(tail -5 $QPKG_ROOT/canary/tripped | html)</pre>$(btn rearm 'Re-arm canaries' '' 'After checking it was a false alarm: put fresh canary files in every share and start watching again') $( [ -f $QPKG_ROOT/canary/sharing-stopped ] && btn resume 'Resume file sharing' '' 'Restart SMB, AFP, NFS and FTP, which were stopped by the ransomware alarm')</div>"
 cat <<H
 <div class=grid>
-<div class=card><h2>Engine</h2><table>
+<div class=card><h2>Engine</h2><table class=kv>
 <tr><td>clamd</td><td>$( [ "$clamd_up" = 1 ] && badge ok running || badge bad down)</td></tr>
 <tr><td>freshclam</td><td>$( [ "$freshclam_up" = 1 ] && badge ok running || badge bad down)</td></tr>
 <tr><td>Signatures</td><td>daily $db_daily_version, $(( db_age_seconds / 3600 )) h old $( [ "$db_age_seconds" -gt 259200 ] && badge bad stale)</td></tr>
@@ -68,21 +77,21 @@ cat <<H
 <tr><td>Free space</td><td>$(( disk_free_bytes / 1073741824 )) GB</td></tr>
 $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$update_available available")</td></tr>")
 </table><p>$(btn update 'Update signatures' '' 'Download the latest official ClamAV signatures now (normally automatic every 2 hours)') $(btn sigs 'Update extra signatures' '' 'Download the YARA Forge and SaneSecurity signatures now (normally automatic every 6 hours)')</p></div>
-<div class=card><h2>Scans</h2><table>
-<tr><td>Weekly</td><td>$( if [ "${scan_weekly_last:-0}" -gt 0 ]; then echo "$(ts $scan_weekly_last), ${scan_weekly_files:-0} files, $( [ "${scan_weekly_infected:-0}" -gt 0 ] && badge bad "$scan_weekly_infected infected" || badge ok clean)"; else echo "not run yet ($(echo "${SCAN_SCHEDULE:-}" | awk '{printf "%s:%s", $2, ($1<10?"0"$1:$1)}') $( [ "$(echo "${SCAN_SCHEDULE:-}" | awk '{print $5}')" = 0 ] && echo Sundays))"; fi)</td></tr>
-<tr><td>Monthly</td><td>$(ts $scan_monthly_last)$( [ "${scan_monthly_infected:-0}" -gt 0 ] && echo ", $(badge bad "$scan_monthly_infected infected")")</td></tr>
+<div class=card><h2>Scans</h2><table class=kv>
+<tr><td>Weekly</td><td>$( if [ "${scan_weekly_last:-0}" -gt 0 ]; then echo "$(ts $scan_weekly_last), ${scan_weekly_files:-0} files, $( [ "${scan_weekly_infected:-0}" -gt 0 ] && badge bad "$scan_weekly_infected infected" || badge ok clean)"; else echo "not run yet ($(when "${SCAN_SCHEDULE:-30 2 * * 0}"))"; fi)</td></tr>
+<tr><td>Monthly</td><td>$( [ "${scan_monthly_last:-0}" -gt 0 ] && ts $scan_monthly_last || echo "not run yet ($(when "${SCAN_MONTHLY_SCHEDULE:-30 3 1 * *}"))")$( [ "${scan_monthly_infected:-0}" -gt 0 ] && echo ", $(badge bad "$scan_monthly_infected infected")")</td></tr>
 <tr><td>Manual</td><td>$(ts $scan_manual_last)</td></tr>
 <tr><td>Quarantine</td><td>$quarantine_files file(s)</td></tr>
 </table><p>$(btn scan 'Run weekly scan now' '' 'Scan all shares in the weekly list now, in the background. This can take hours on large shares')</p></div>
-<div class=card><h2>Integrity, ransomware &amp; settings</h2><table>
-<tr><td>System files checked</td><td>$( if [ "${integrity_last:-0}" -gt "${integrity_baseline:-0}" ]; then ts $integrity_last; elif [ "${integrity_baseline:-0}" -gt 0 ]; then echo "baseline $(ts $integrity_baseline), first check at $(echo "${INTEGRITY_SCHEDULE:-15 4}" | awk '{printf "%s:%02d", $2, $1}')"; else echo never; fi)</td></tr>
+<div class=card><h2>Integrity, ransomware &amp; settings</h2><table class=kv>
+<tr><td>System files</td><td>$( if [ "${integrity_last:-0}" -gt "${integrity_baseline:-0}" ]; then echo "checked $(ts $integrity_last)"; elif [ "${integrity_baseline:-0}" -gt 0 ]; then echo "baseline $(ts $integrity_baseline), first check $(when "${INTEGRITY_SCHEDULE:-15 4 * * *}" | sed 's/^daily //')"; else echo "not checked yet"; fi)</td></tr>
 <tr><td>Changes</td><td>$( [ $(( integrity_changes + integrity_state_changes )) -gt 0 ] && badge warn "$integrity_changes files, $integrity_state_changes state" || badge ok none)</td></tr>
 <tr><td>Canaries</td><td>$canary_files files, $( [ "$canary_tripped" = 1 ] && badge bad TRIPPED || badge ok armed)</td></tr>
-<tr><td>QTS settings check-up</td><td>$( [ "$posture_findings" -gt 0 ] && badge warn "$posture_findings findings" || badge ok "$posture_findings")</td></tr>
-<tr><td>Failed logins 24 h</td><td>$login_failures_24h</td></tr>
+<tr><td>QTS settings</td><td>$( if [ "$posture_findings" -gt 0 ]; then badge warn "$posture_findings findings"; elif [ "$posture_findings" -eq 0 ]; then badge ok "no findings"; else echo "not checked yet"; fi)</td></tr>
+<tr><td>Failed logins (24 h)</td><td>$login_failures_24h</td></tr>
 <tr><td>Internet</td><td>$( [ "${net_failing_runs:-0}" -ge 2 ] && badge bad "problem" || badge ok "${net_reachable:-0}/${net_targets:-0} reachable")</td></tr>
-<tr><td>Clock vs internet</td><td>$( [ "${clock_offset_seconds#-}" -gt 120 ] && badge warn "${clock_offset_seconds}s off" || echo "${clock_offset_seconds}s")</td></tr>
-<tr><td>QNAP advisories (90 d)</td><td>$( [ "${advisories_exploited:-0}" -gt 0 ] && badge bad "$advisories_exploited exploited" ) $( [ "${advisories_relevant:-0}" -gt 0 ] && badge warn "$advisories_relevant relevant" || badge ok none)</td></tr>
+<tr><td>Clock</td><td>$( [ "${clock_offset_seconds#-}" -gt 120 ] && badge warn "${clock_offset_seconds}s off" || echo "${clock_offset_seconds}s off internet time")</td></tr>
+<tr><td>Advisories</td><td>$( [ "${advisories_exploited:-0}" -gt 0 ] && badge bad "$advisories_exploited exploited" )$( [ "${advisories_relevant:-0}" -gt 0 ] && badge warn "$advisories_relevant relevant" || badge ok none) <small style='color:var(--mut)'>last 90 days</small></td></tr>
 </table><p>$(btn integrity 'Check system files' '' 'Integrity watchdog: compare system files, crontab, autorun.sh, apps, users and open ports with the baseline (takes a few seconds)') $(btn accept 'Accept changes as normal' '' 'Record the current state as the new baseline, after a firmware or app update or a change you made yourself') $(btn posture 'Check QTS settings' '' 'Security check-up: look for risky QTS settings such as UPnP, SMB 1, Telnet or the default admin account')</p></div>
 </div>
 H
@@ -92,10 +101,11 @@ if [ -n "$i" ] && [ $(( integrity_changes + integrity_state_changes )) -gt 0 ]; 
 fi
 A=$QPKG_ROOT/run/advisories/relevant
 if [ -s "$A" ]; then
-    echo "<div class=card style='margin-top:12px'><h2>QNAP security advisories that mention QTS or an installed app</h2><table>"
+    echo "<div class=card style='margin-top:12px'><h2>QNAP security advisories that mention QTS or an installed app</h2><table class=list>"
     sort -r "$A" | head -12 | while IFS='|' read -r d src id sev sum; do
         case $id in CVE-*) u="https://nvd.nist.gov/vuln/detail/$id";; VU#*) u="https://kb.cert.org/vuls/id/${id#VU#}/";; *) u="";; esac
-        case $sev in EXPLOITED|CRITICAL) b=$(badge bad "$sev");; HIGH) b=$(badge warn "$sev");; *) b="$(echo "$sev" | html)";; esac
+        case $sev in EXPLOITED|CRITICAL) b=$(badge bad "$sev");; HIGH) b=$(badge warn "$sev");; MEDIUM|LOW|NOTE) b="<span class='b' style='background:var(--mut)'>$(echo "$sev" | html)</span>";; *) b="";; esac
+        [ ${#sum} -ge 195 ] && sum="${sum% *} …"
         echo "<tr><td>$(echo "$d" | html)<br><a href='$(echo "$u" | html)' target=_blank rel=noopener style='color:inherit'>$(echo "$id" | html)</a> $b</td><td><small>$(echo "$sum" | html)</small></td></tr>"
     done
     echo "</table><p><small>Matching is by name: check whether each item applies to your model and version. Sources: CISA KEV, NVD (CVEs published by QNAP), CERT/CC.</small></p></div>"
@@ -103,7 +113,7 @@ fi
 p=$(ls -1t $QPKG_ROOT/log/posture-*.log 2>/dev/null | head -1)
 [ -n "$p" ] && [ "$posture_findings" -gt 0 ] && echo "<div class=card style='margin-top:12px'><h2>QTS settings check-up</h2><pre>$(sed 1d "$p" | html)</pre></div>"
 if ls -d $QPKG_ROOT/quarantine/.meta/*/ >/dev/null 2>&1; then
-    echo "<div class=card style='margin-top:12px'><h2>Quarantine</h2><table>"
+    echo "<div class=card style='margin-top:12px'><h2>Quarantine</h2><table class=list>"
     for m in $QPKG_ROOT/quarantine/.meta/*/; do
         m=${m%/}; id=${m##*/}
         case $id in *[!0-9a-f]*) continue;; esac

@@ -33,6 +33,8 @@ mkdir -p "$S/shared/etc" && cp -a out/bundle/etc/. "$S/shared/defaults/"
 cp -a out/bundle/etc/ca-certificates.crt "$S/shared/etc/"
 [ -d out/bundle/etc/certs ] && cp -a out/bundle/etc/certs "$S/shared/etc/"
 mkdir -p "$S/x86_64" "$S/config"
+# every script and page must be executable (cron and the web server run them directly)
+find "$S/shared" -maxdepth 2 \( -name '*.sh' -o -name '*.cgi' -o -name '_wrapper' \) -exec chmod 755 {} +
 
 ssh "$HOST" "rm -rf $WORKDIR && mkdir -p $WORKDIR"
 tar --owner=0 --group=0 -C out/stage -czf - Barnacle | ssh "$HOST" "cd $WORKDIR && tar xzf - && cd Barnacle && /share/CACHEDEV1_DATA/.qpkg/QDK/bin/qbuild" | tail -5

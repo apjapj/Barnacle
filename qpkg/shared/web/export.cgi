@@ -1,0 +1,69 @@
+#!/bin/sh
+# Downloads for the status page (QTS administrator session required):
+#   export.cgi?what=advisories&format=csv|txt   QNAP advisories relevant to this NAS
+#   export.cgi?what=events&format=csv|txt       Barnacle's event log (last 30 days)
+#   export.cgi?what=posture&format=txt|csv      latest QTS settings check-up
+#   export.cgi?what=status&format=txt|csv       current status values
+. "$(dirname "$0")/common.sh"
+if ! qts_admin "$(cookie NAS_SID)"; then
+    printf 'Status: 403 Forbidden\r\nContent-Type: text/plain\r\n'; security_headers; printf '\r\nforbidden\n'; exit 0
+fi
+what=$(param what "${QUERY_STRING:-}"); fmt=$(param format "${QUERY_STRING:-}")
+case $what in advisories|events|posture|status) ;; *) what=status;; esac
+case $fmt in csv|txt) ;; *) fmt=txt;; esac
+host=$(hostname | tr -cd 'A-Za-z0-9_-')
+name="barnacle-$host-$what-$(date +%Y%m%d-%H%M).$fmt"
+ctype="text/plain"; [ $fmt = csv ] && ctype="text/csv"
+printf 'Content-Type: %s; charset=utf-8\r\nContent-Disposition: attachment; filename="%s"\r\nCache-Control: no-store\r\n' "$ctype" "$name"
+security_headers; printf '\r\n'
+
+# CSV field: quote it, double inner quotes, and neutralise spreadsheet formulas (=, +, -, @)
+csvq(){ awk 'BEGIN{ORS=""} {gsub(/"/,"\"\""); if (NR>1) print " "; print} END{}' | sed 's/^\([=+@-]\)/'"'"'\1/; s/^/"/; s/$/"/'; }
+row(){ first=1; for f in "$@"; do [ $first = 1 ] || printf ','; first=0; printf '%s' "$f" | csvq; done; printf '\r\n'; }
+
+case $what in
+advisories)
+    A=$QPKG_ROOT/run/advisories/relevant
+    if [ $fmt = csv ]; then
+        row published source id severity summary link
+        [ -s "$A" ] && sort -r "$A" | while IFS='|' read -r d src id sev sum; do
+            case $id in CVE-*) u="https://nvd.nist.gov/vuln/detail/$id";; VU#*) u="https://kb.cert.org/vuls/id/${id#VU#}/";; *) u="";; esac
+            row "$d" "$src" "$id" "$sev" "$sum" "$u"
+        done
+    else
+        echo "QNAP security advisories that mention QTS or an installed app on $host ($(date '+%F %T'))"
+        echo "Sources: CISA KEV, NVD (CVEs published by QNAP), CERT/CC. Matching is by name: check each item."
+        echo
+        $R/advisories.sh list
+    fi;;
+events)
+    L=$QPKG_ROOT/log/barnacle.log
+    cut=$(date -d "@$(( $(date +%s) - 30*86400 ))" '+%F %T')
+    if [ $fmt = csv ]; then
+        row time category level message
+        awk -v c="$cut" 'substr($0,1,19) >= c' "$L" 2>/dev/null | while IFS= read -r l; do
+            t=$(echo "$l" | cut -c1-19); rest=$(echo "$l" | cut -c21-)
+            case $rest in "["*"/"*"] "*) cl=${rest%%]*}; cl=${cl#[}; msg=${rest#*] };; *) cl="/"; msg=$rest;; esac
+            row "$t" "${cl%/*}" "${cl#*/}" "$msg"
+        done
+    else
+        echo "Barnacle events on $host, last 30 days ($(date '+%F %T'))"; echo
+        awk -v c="$cut" 'substr($0,1,19) >= c' "$L" 2>/dev/null
+    fi;;
+posture)
+    p=$(ls -1t $QPKG_ROOT/log/posture-*.log 2>/dev/null | head -1)
+    if [ -z "$p" ]; then echo "The QTS settings check-up has not run yet."
+    elif [ $fmt = csv ]; then
+        row id finding
+        sed -n 's/^- \[\([a-z0-9-]*\)\] \(.*\)$/\1|\2/p' "$p" | while IFS='|' read -r id f; do row "$id" "$f"; done
+    else cat "$p"; fi;;
+status)
+    if [ $fmt = csv ]; then
+        row key value
+        $R/health.sh vars | while IFS='=' read -r k v; do row "$k" "$v"; done
+    else
+        echo "Barnacle status on $host ($(date '+%F %T'))"; echo
+        $R/health.sh summary; echo
+        $R/health.sh vars
+    fi;;
+esac
