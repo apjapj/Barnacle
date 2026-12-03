@@ -1,0 +1,187 @@
+#!/bin/sh
+# Health, metrics and update checks. Runs every 15 minutes (HEALTH_SCHEDULE).
+#   health.sh run       checks + self-repair + metrics + heartbeats + Home Assistant sensors
+#   health.sh summary   short text for the digest
+#   health.sh vars      key=value status (used by the status page, metrics and JSON)
+R=/opt/barnacle
+. $R/lib.sh
+ST=$QPKG_ROOT/run/health; mkdir -p "$ST"
+
+age_days(){ [ -e "$1" ] && echo $(( ( $(now) - $(stat -c %Y "$1") ) / 86400 )) || echo -1; }
+newest(){ ls -1t $1 2>/dev/null | head -1; }
+
+vars(){
+    v=$(cat $QPKG_ROOT/VERSION 2>/dev/null)
+    echo "version=$v"
+    echo "barnacle_version=$(cat $QPKG_ROOT/BARNACLE_VERSION 2>/dev/null)"
+    pid_alive $QPKG_ROOT/run/clamd.pid && echo clamd_up=1 || echo clamd_up=0
+    pid_alive $QPKG_ROOT/run/freshclam.pid && echo freshclam_up=1 || echo freshclam_up=0
+    d=$(ls $QPKG_ROOT/db/daily.c?d 2>/dev/null | head -1)
+    echo "db_daily_version=$($R/bin/sigtool --info "$d" 2>/dev/null | awk -F': ' '/^Version/{print $2}')"
+    echo "db_age_seconds=$(( $(now) - $(stat -c %Y "$d" 2>/dev/null || echo 0) ))"
+    echo "db_signatures=$($R/bin/sigtool --info "$d" 2>/dev/null | awk -F': ' '/^Signatures/{print $2}')"
+    y=$QPKG_ROOT/db/yara-forge-core.yar
+    echo "extra_sigs_files=$(grep -vcE '^\s*(#|$)' $QPKG_ROOT/etc/extra-sigs.conf 2>/dev/null)"
+    echo "extra_sigs_age_seconds=$( [ -f "$y" ] && echo $(( $(now) - $(stat -c %Y "$y") )) || echo -1)"
+    for t in weekly monthly manual; do
+        f=$(newest "$QPKG_ROOT/log/scan-$t-*.log")
+        if [ -n "$f" ]; then
+            echo "scan_${t}_last=$(stat -c %Y "$f")"
+            echo "scan_${t}_infected=$(grep -c ' FOUND$' "$f")"
+            echo "scan_${t}_files=$(awk -F': ' '/^Scanned files/{print $2}' "$f")"
+            s=$(awk -F': ' '/^Time/{print $2}' "$f" | awk '{print int($1)}'); echo "scan_${t}_duration_seconds=${s:-0}"
+        else echo "scan_${t}_last=0"; fi
+    done
+    i=$(newest "$QPKG_ROOT/log/integrity-*.log")
+    echo "integrity_last=$( [ -n "$i" ] && stat -c %Y "$i" || echo 0)"
+    c=0; sc=0
+    if [ -n "$i" ]; then c=$(grep -cE '^[fdl][^:]*: /' "$i"); sc=$(sed -n '/== State differences/,/== File changes/p' "$i" | grep -cE '^[<>]'); fi
+    echo "integrity_changes=${c:-0}"; echo "integrity_state_changes=${sc:-0}"
+    echo "canary_tripped=$( [ -f $QPKG_ROOT/canary/tripped ] && echo 1 || echo 0)"
+    echo "canary_files=$(wc -l < $QPKG_ROOT/canary/manifest 2>/dev/null || echo 0)"
+    echo "quarantine_files=$(ls -1 $QPKG_ROOT/quarantine 2>/dev/null | wc -l)"
+    echo "disk_free_bytes=$(df -Pk "$QPKG_ROOT" | awk 'NR==2{print $4*1024}')"
+    echo "clamd_rss_bytes=$( pid_alive $QPKG_ROOT/run/clamd.pid && awk '/VmRSS/{print $2*1024}' /proc/$(cat $QPKG_ROOT/run/clamd.pid)/status || echo 0)"
+    echo "posture_findings=$(cat $ST/posture.count 2>/dev/null || echo -1)"
+    echo "login_failures_24h=$(cat $ST/loginfail.24h 2>/dev/null || echo 0)"
+    echo "update_available=$(cat $ST/update.available 2>/dev/null)"
+    echo "last_health=$(cat $ST/last 2>/dev/null || echo 0)"
+    echo "events_errors_24h=$(awk -v s="$(date -d "@$(( $(now) - 86400 ))" '+%F %T')" 'substr($0,1,19) > s && /\/(error|critical)\]/' $QPKG_ROOT/log/barnacle.log 2>/dev/null | wc -l)"
+}
+
+load_vars(){ eval "$(vars | sed "s/'/'\\\\''/g; s/^\([a-z0-9_]*\)=\(.*\)$/\1='\2'/")"; }
+
+metrics(){ # Prometheus text format
+    load_vars
+    h=$(hostname)
+    m(){ echo "# HELP barnacle_$1 $3"; echo "# TYPE barnacle_$1 gauge"; echo "barnacle_$1{host=\"$h\"} ${2:-0}"; }
+    m up 1 "Exporter ran"
+    m clamd_up "$clamd_up" "clamd running"
+    m freshclam_up "$freshclam_up" "freshclam daemon running"
+    m db_daily_version "$db_daily_version" "daily.cvd version"
+    m db_age_seconds "$db_age_seconds" "Age of the daily signature database"
+    m db_signatures "$db_signatures" "Signatures in daily database"
+    m extra_sigs_age_seconds "$extra_sigs_age_seconds" "Age of the YARA Forge rules (-1 = missing)"
+    for t in weekly monthly manual; do
+        eval "l=\$scan_${t}_last i=\${scan_${t}_infected:-0} f=\${scan_${t}_files:-0} d=\${scan_${t}_duration_seconds:-0}"
+        echo "barnacle_scan_last_timestamp{host=\"$h\",tier=\"$t\"} $l"
+        echo "barnacle_scan_infected{host=\"$h\",tier=\"$t\"} $i"
+        echo "barnacle_scan_files{host=\"$h\",tier=\"$t\"} $f"
+        echo "barnacle_scan_duration_seconds{host=\"$h\",tier=\"$t\"} $d"
+    done
+    m integrity_last_timestamp "$integrity_last" "Last integrity check"
+    m integrity_file_changes "$integrity_changes" "Files changed since baseline"
+    m integrity_state_changes "$integrity_state_changes" "State lines changed since baseline"
+    m canary_tripped "$canary_tripped" "Ransomware canary tripped (1 = yes)"
+    m canary_files "$canary_files" "Canary files armed"
+    m quarantine_files "$quarantine_files" "Files in quarantine"
+    m disk_free_bytes "$disk_free_bytes" "Free space on the Barnacle volume"
+    m clamd_rss_bytes "$clamd_rss_bytes" "clamd resident memory"
+    m posture_findings "$posture_findings" "Findings in the last security check-up"
+    m login_failures_24h "$login_failures_24h" "Failed logins in the last 24 h"
+    m update_available "$( [ -n "$update_available" ] && echo 1 || echo 0)" "Newer release available"
+    m errors_24h "$events_errors_24h" "Error/critical events in the last 24 h"
+    m last_health_timestamp "$last_health" "Last health run"
+}
+
+ha_state(){ # sensor.<entity> in Home Assistant via REST (attributes carry the details)
+    [ -n "${HA_URL:-}" ] && [ -n "${HA_TOKEN:-}" ] || return 0
+    load_vars
+    h=$(hostname | tr 'A-Z-' 'a-z_')
+    status=ok
+    [ "$clamd_up" = 1 ] || status=degraded
+    [ "$db_age_seconds" -gt 259200 ] && status=degraded
+    [ "$integrity_changes" -gt 0 ] || [ "$integrity_state_changes" -gt 0 ] && status=changed
+    [ "$events_errors_24h" -gt 0 ] && status=alert
+    [ "$canary_tripped" = 1 ] && status=ransomware
+    body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
+    $R/bin/curl -sS -m 20 -o /dev/null -H "Authorization: Bearer $HA_TOKEN" -H 'Content-Type: application/json' \
+        -d "$body" "$HA_URL/api/states/sensor.barnacle_$h" 2>>$QPKG_ROOT/log/barnacle.log
+}
+
+update_check(){ # once a day
+    [ "${UPDATE_CHECK:-yes}" = yes ] || return 0
+    [ $(( $(now) - $(stat -c %Y "$ST/update.checked" 2>/dev/null || echo 0) )) -lt 86400 ] && return 0
+    touch "$ST/update.checked"
+    if [ -n "${UPDATE_CHECK_URL:-}" ]; then   # GitHub "releases/latest" API URL of Barnacle
+        what=Barnacle; cur=$(cat $QPKG_ROOT/BARNACLE_VERSION)
+        latest=$($R/bin/curl -fsSL -m 30 "$UPDATE_CHECK_URL" 2>/dev/null | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"v\{0,1\}\([^"]*\)"$/\1/')
+    else
+        what=ClamAV; cur=$(cat $QPKG_ROOT/VERSION)
+        latest=$($R/bin/curl -fsSL -m 30 -A Mozilla/5.0 https://www.clamav.net/downloads 2>/dev/null | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | sort -uV | tail -1)
+    fi
+    [ -n "$latest" ] || return 0
+    if [ "$latest" != "$cur" ] && [ "$(printf '%s\n%s\n' "$cur" "$latest" | sort -V | tail -1)" = "$latest" ]; then
+        if [ "$(cat $ST/update.available 2>/dev/null)" != "$what $latest" ]; then
+            echo "$what $latest" > "$ST/update.available"
+            alert update-available "$what $latest is available (installed: $cur). Install the new package from the releases page, or rebuild with make-qpkg.sh."
+        fi
+    else rm -f "$ST/update.available"; fi
+}
+
+login_failures(){ # QTS connection log: action 9 = login failed
+    cut24=$(date -d "@$(( $(now) - 86400 ))" '+%F,%T'); cut15=$(date -d "@$(( $(now) - 900 ))" '+%F,%T')
+    conn_log_tool -q -v -s 1 -l 0 -o 20000 2>/dev/null | awk -F, -v a="$cut24" -v b="$cut15" '
+        NR>2 && $10==9 && ($3 "," $4) >= a {d++; if (($3 "," $4) >= b) {r++; ip[$6]++}}
+        END{print d+0 > "/dev/stderr"; for (k in ip) printf "%s x%d ", k, ip[k]; }' 2>"$ST/loginfail.24h" > "$ST/loginfail.recent"
+    recent=$(cat "$ST/loginfail.recent")
+    n=$(echo "$recent" | grep -oE 'x[0-9]+' | tr -d x | awk '{s+=$1} END{print s+0}')
+    [ "$n" -ge "${LOGIN_FAIL_THRESHOLD:-10}" ] && alert login-failures "$n failed logins in the last 15 minutes: $recent"
+}
+
+run(){
+    heartbeat health start
+    issues=""
+    if [ "${CLAMD_ENABLE:-yes}" = yes ] && ! pid_alive $QPKG_ROOT/run/clamd.pid; then
+        $R/bin/clamd >/dev/null 2>&1 && issues="$issues clamd was down and has been restarted;" || issues="$issues clamd is down and failed to restart;"
+    fi
+    if ! pid_alive $QPKG_ROOT/run/freshclam.pid; then
+        $R/bin/freshclam -d >/dev/null 2>&1; issues="$issues freshclam daemon was down and has been restarted;"
+    fi
+    d=$(ls $QPKG_ROOT/db/daily.c?d 2>/dev/null | head -1)
+    a=$(age_days "$d"); [ "$a" -ge "${SIG_MAX_AGE_DAYS:-3}" ] && issues="$issues signatures are $a days old;"
+    y=$QPKG_ROOT/db/yara-forge-core.yar
+    [ -f "$y" ] && [ "$(age_days "$y")" -ge 21 ] && issues="$issues YARA Forge rules are $(age_days "$y") days old;"
+    free=$(df -Pk "$QPKG_ROOT" | awk 'NR==2{print int($4/1048576)}')
+    [ "$free" -lt "${DISK_MIN_FREE_GB:-5}" ] && issues="$issues only ${free} GB free on the Barnacle volume;"
+    tmpuse=$(df -P /tmp | awk 'NR==2{print int($5)}'); [ "$tmpuse" -ge 90 ] && issues="$issues /tmp is ${tmpuse}% full;"
+    if [ -n "${SCAN_PATHS:-}" ] && [ -n "${SCAN_SCHEDULE:-}" ]; then
+        l=$(newest "$QPKG_ROOT/log/scan-weekly-*.log")
+        inst=$(stat -c %Y $QPKG_ROOT/VERSION)
+        [ $(( $(now) - inst )) -gt 777600 ] && { [ -z "$l" ] || [ "$(age_days "$l")" -gt 8 ]; } && issues="$issues the weekly scan has not run for more than 8 days;"
+    fi
+    if [ -n "${INTEGRITY_SCHEDULE:-}" ]; then
+        i=$(newest "$QPKG_ROOT/log/integrity-*.log"); [ -n "$i" ] && [ "$(age_days "$i")" -gt 2 ] && issues="$issues the integrity check has not run for 2 days;"
+    fi
+    pid_alive $QPKG_ROOT/run/scan.lock/pid || rm -rf $QPKG_ROOT/run/scan.lock 2>/dev/null
+    login_failures
+    update_check
+    metrics > "$QPKG_ROOT/run/metrics.prom.tmp" && mv "$QPKG_ROOT/run/metrics.prom.tmp" "$QPKG_ROOT/run/metrics.prom"
+    [ -n "${PUSHGATEWAY_URL:-}" ] && $R/bin/curl -sS -m 20 --data-binary @"$QPKG_ROOT/run/metrics.prom" \
+        "$PUSHGATEWAY_URL/metrics/job/barnacle/instance/$(hostname)" >/dev/null 2>&1
+    ha_state
+    now > "$ST/last"
+    if [ -n "$issues" ]; then
+        alert health "${issues% ;}"; heartbeat health fail "$issues"
+    else
+        heartbeat health ok
+    fi
+}
+
+summary(){
+    load_vars
+    echo "Status: clamd $( [ "$clamd_up" = 1 ] && echo running || echo DOWN), signatures $db_daily_version ($(( db_age_seconds / 3600 )) h old)"
+    [ "${scan_weekly_last:-0}" -gt 0 ] && echo "Last weekly scan: $(date -d @$scan_weekly_last '+%F %T') (${scan_weekly_infected:-0} infected)" || echo "Last weekly scan: not run yet"
+    echo "Integrity: $integrity_changes file / $integrity_state_changes state changes. Canaries: $canary_files files, tripped=$canary_tripped"
+    echo "Security check-up findings: $( [ "$posture_findings" -ge 0 ] && echo $posture_findings || echo 'not run yet'). Failed logins (24 h): $login_failures_24h"
+    [ -n "$update_available" ] && echo "Update available: $update_available"
+    return 0
+}
+
+case "$1" in
+    run) run;;
+    vars) vars;;
+    metrics) metrics;;
+    summary) summary;;
+    *) echo "Usage: $0 {run|vars|metrics|summary}"; exit 1;;
+esac

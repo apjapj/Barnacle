@@ -1,0 +1,7 @@
+# QDK package routines for Barnacle.
+# The package only ships program files (bin, lib, libexec, defaults); etc/, db/ and log/
+# are created at first start, so upgrades keep config, signatures and logs.
+pkg_pre_remove(){
+    [ -x "$SYS_QPKG_DIR/barnacle.sh" ] && "$SYS_QPKG_DIR/barnacle.sh" stop >/dev/null 2>&1
+    [ -L /opt/barnacle ] && rm -f /opt/barnacle
+}

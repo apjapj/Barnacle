@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs a bundled binary (ClamAV, curl, AIDE) through the bundled musl loader, so it does not
+# depend on the QTS system glibc. /opt/barnacle is a symlink to the QPKG folder
+# (created by barnacle.sh start) and matches the paths compiled into ClamAV.
+R=/opt/barnacle
+export CURL_CA_BUNDLE="${CURL_CA_BUNDLE:-$R/etc/ca-certificates.crt}"
+export SSL_CERT_FILE="${SSL_CERT_FILE:-$R/etc/ca-certificates.crt}"
+export TERMINFO="${TERMINFO:-$R/share/terminfo}"
+exec "$R/lib/ld-musl-x86_64.so.1" --library-path "$R/lib" "$R/libexec/$(basename "$0")" "$@"

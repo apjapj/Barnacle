@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Build Barnacle (ClamAV + tools for QTS) and package it as a QPKG.
+# Usage: QNAP_HOST=admin@my-nas.lan ./make-qpkg.sh [clamav-version]   (default: newest on clamav.net)
+# Needs Docker on the build machine and SSH access to a QNAP with QDK installed (it provides qbuild).
+# The Barnacle version comes from the BARNACLE_VERSION file.
+set -euo pipefail
+cd "$(dirname "$0")"
+HOST=${QNAP_HOST:?set QNAP_HOST, e.g. QNAP_HOST=admin@my-nas.lan}
+WORKDIR=${QNAP_WORKDIR:-/share/CACHEDEV1_DATA/barnacle-build}
+V=${1:-$(curl -sSL -A Mozilla/5.0 https://www.clamav.net/downloads | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | sort -uV | tail -1)}
+BV=$(cat BARNACLE_VERSION)
+echo "== Barnacle $BV with ClamAV $V"
+
+docker build -q -t barnacle-build build >/dev/null
+mkdir -p out cache
+docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+    -v "$PWD/cache:/work" -v "$PWD/out:/out" -v "$PWD/build/build-barnacle.sh:/b.sh:ro" \
+    barnacle-build sh /b.sh "$V" > out/build.log 2>&1 || { tail -30 out/build.log; exit 1; }
+
+S=out/stage/Barnacle
+rm -rf out/stage && mkdir -p "$S"
+cp -a qpkg/. "$S/"
+sed -i "s/@BARNACLE_VERSION@/$BV/" "$S/qpkg.cfg"
+cp BARNACLE_VERSION "$S/shared/"
+cp -a out/bundle/lib out/bundle/libexec out/bundle/share out/bundle/VERSION "$S/shared/"
+cp LICENSE THIRD_PARTY.md "$S/shared/share/"
+mkdir -p "$S/shared/etc" && cp -a out/bundle/etc/. "$S/shared/defaults/"
+# certs the binaries look up under etc/ at runtime
+cp -a out/bundle/etc/ca-certificates.crt "$S/shared/etc/"
+[ -d out/bundle/etc/certs ] && cp -a out/bundle/etc/certs "$S/shared/etc/"
+mkdir -p "$S/x86_64" "$S/config"
+
+ssh "$HOST" "rm -rf $WORKDIR && mkdir -p $WORKDIR"
+tar --owner=0 --group=0 -C out/stage -czf - Barnacle | ssh "$HOST" "cd $WORKDIR && tar xzf - && cd Barnacle && /share/CACHEDEV1_DATA/.qpkg/QDK/bin/qbuild" | tail -5
+scp -q "$HOST:$WORKDIR/Barnacle/build/*.qpkg" out/
+ssh "$HOST" "rm -rf $WORKDIR"
+ls -l out/*.qpkg

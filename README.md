@@ -1,0 +1,262 @@
+# Barnacle
+
+**Unofficial ClamAV-based antivirus, ransomware early warning and integrity watchdog for older
+QNAP NAS models running QTS 4.x.**
+
+QNAP has stopped updating many older models (QTS 4.3.x and 4.4.x), and the built-in antivirus
+on those models is outdated. Barnacle brings a current ClamAV engine to them as a normal App
+Center package, plus the checks QNAP's own Malware Remover and Security Counselor do, and
+modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
+
+> Barnacle is an independent project. It is not affiliated with or endorsed by Cisco (ClamAV)
+> or QNAP. ClamAV is a registered trademark of Cisco Systems, Inc. See [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## Features
+
+- **Current ClamAV** (1.5.x) with `clamd`, `freshclam`, `clamscan`, scheduled weekly and monthly
+  scans, quarantine with restore.
+- **Extra signatures**: YARA Forge rules (including QNAP ransomware families) and SaneSecurity,
+  each test-loaded before use.
+- **Ransomware early warning**: canary files, ransom-note and encrypted-file detection, SMB
+  delete/rename burst detection, optional automatic stop of file sharing.
+- **Integrity watchdog**: AIDE plus QNAP-specific checks (`autorun.sh`, crontab, apps, users,
+  listening ports, UPnP, CGI files), modelled on what QNAP Malware Remover checks.
+- **Weekly security check-up** of QTS settings (UPnP, myQNAPcloud, SSH, SMB 1, admin account, ...).
+- **Self-monitoring**: restarts its own services, warns about stale signatures, missed scans,
+  low disk and failed-login bursts.
+- **Alerts and monitoring**: QTS event log with per-category levels, ntfy, Mattermost, e-mail,
+  Home Assistant, webhooks, healthchecks.io / Uptime Kuma, Prometheus, syslog, VirusTotal
+  hash lookups, daily digest. See [docs/integrations.md](docs/integrations.md).
+- **Status page** in App Center (QTS administrator login).
+
+## Requirements
+
+- QNAP NAS with an **x86_64** CPU and QTS 4.3 or later (tested on a TS-879U with QTS 4.3.6).
+  ARM models are not supported yet.
+- About 2 GB of RAM for `clamd` with all signatures, and about 1 GB of disk for the package and
+  signature databases.
+- Internet access from the NAS for signature updates.
+
+## Install
+
+1. Download `Barnacle_<version>.qpkg` from the [releases page](https://github.com/apjapj/Barnacle/releases).
+2. In QTS: **App Center → ⚙ → Install Manually**, choose the file. Or over SSH:
+   `sh Barnacle_<version>.qpkg`
+3. The first start downloads the signature databases (about 400 MB) and records the integrity
+   baseline. Open **Barnacle** in App Center for the status page.
+4. Edit `/opt/barnacle/etc/barnacle.conf` (what to scan and when) and
+   `/opt/barnacle/etc/notify.conf` (where alerts go), then `/opt/barnacle/barnacle.sh restart`.
+
+**Canary files**: Barnacle places two files named `!000-canary-do-not-touch.docx` and
+`zzz-canary-do-not-touch.xlsx` in each scanned share. Leave them alone; touching them raises a
+ransomware alarm. Remove them with `/opt/barnacle/barnacle.sh canary remove`, or set
+`RANSOM_SCHEDULE=""` to turn the feature off.
+
+## How it works
+
+The official ClamAV Linux packages need glibc 2.34, and QTS 4.3.6 has 2.21. ClamAV 1.5 also
+needs a recent Rust toolchain. So ClamAV (and AIDE) are compiled from source in an
+**Alpine Linux (musl)** container, and the package ships its own musl loader and every shared
+library it uses (`lib/`). Small wrapper scripts (`bin/`) start each tool through that loader, so
+nothing depends on the QTS system libraries.
+
+`/opt/barnacle` is a symlink to the package folder (for example
+`/share/CACHEDEV1_DATA/.qpkg/Barnacle`), created when the service starts. It matches the paths
+compiled into ClamAV.
+
+## What runs on the NAS
+
+| Part | What it does |
+|---|---|
+| `freshclam -d` | Updates signatures `FRESHCLAM_CHECKS` times a day (default 12 = every 2 h) |
+| `clamd` | Scanning daemon (unix socket `/opt/barnacle/run/clamd.sock`), about 1.5 GB RAM |
+| cron entries in `/etc/config/crontab` | Weekly scan (Sunday 02:30) and monthly scan (1st, 03:30). Only one runs at a time; the other waits |
+| `sigs.sh` (cron, every 6 h) | Extra signatures: YARA Forge "core" YARA rules and SaneSecurity file-malware sets, each test-loaded before use |
+| `guard.sh` (cron, daily 04:15) | QNAP integrity watchdog, an open-source stand-in for QNAP Malware Remover's checks |
+| QTS System Event Log | All events, tagged `[Barnacle:<category>]`, at a level you choose per category |
+| `canary.sh` (cron, every 2 min) | Ransomware early warning: canary files, ransom-note/extension search, SMB delete/rename bursts |
+| `health.sh` (cron, every 15 min) | Self-repair, stale signatures, disk, missed jobs, failed logins, metrics, update check, Home Assistant sensor |
+| `posture.sh` (cron, Monday 07:00) | Security check-up of QTS settings |
+| `notify.sh` | ntfy, Mattermost, e-mail, Home Assistant, webhook; dedupe, quiet hours, daily digest |
+| Status page | App Center → Open, or `/cgi-bin/qpkg/Barnacle/index.cgi` (QTS admin login), plus `metrics.cgi` and `status.cgi` |
+| `/usr/bin/clamscan`, `clamdscan`, `freshclam`, ... | Symlinks to the wrappers, recreated at each start |
+
+QTS integration: install, start, stop and remove from **App Center**. Events appear under
+**System Logs → System Event Logs** (app name *Barnacle*). Set a rule in **Notification Center**
+on system errors to get email or push alerts for infections.
+
+## Settings
+
+`/opt/barnacle/etc/barnacle.conf`:
+
+```sh
+SCAN_PATHS="/share/Download"            # weekly tier, space separated, empty = off
+SCAN_SCHEDULE="30 2 * * 0"              # cron format
+SCAN_MONTHLY_PATHS=""                   # monthly tier
+SCAN_MONTHLY_SCHEDULE="30 3 1 * *"
+SCAN_ACTION="report"                    # or "move" to /opt/barnacle/quarantine
+FRESHCLAM_CHECKS=12
+CLAMD_ENABLE="yes"
+```
+
+Apply with `/opt/barnacle/barnacle.sh restart`. `clamd.conf` and `freshclam.conf` in the same folder
+can be edited directly. They are created once and kept on upgrade, as are `db/` and `log/`.
+`clamd.conf` skips `@Recycle`, `.@__thumb`, `@Recently-Snapshot` and `.qpkg`, and writes
+temporary files to the data volume (QTS `/tmp` is only 64 MB).
+
+## Extra signatures
+
+`/opt/barnacle/etc/extra-sigs.conf` lists the sources (file name, URL, optional zip member):
+
+- **YARA Forge core**: about 4,200 usable YARA rules (ClamAV skips the ~1,500 that use YARA
+  features it does not support). Includes Florian Roth's signature-base and rules for QNAP
+  ransomware (Qnapcrypt/eCh0raix) and the QNAP-targeting worm loader.
+- **SaneSecurity**: `badmacro`, `malwarehash`, `rogue`, `shelter`, plus its whitelist and file
+  types. The e-mail spam sets are left out.
+
+A download only happens when the server copy is newer. Each new file is test-loaded with
+`clamscan` and installed only if it loads, so a broken upstream file cannot stop clamd.
+URLhaus is not included: its ClamAV feed was withdrawn (HTTP 410).
+
+## Integrity watchdog (Malware Remover replacement)
+
+Targets were taken from the paths inside QNAP Malware Remover's own modules, plus a few gaps
+(SSH keys, start-up scripts, listening ports).
+
+| Check | How |
+|---|---|
+| `/etc/config` `crontab`, `passwd`, `shadow`, `group`, `smb.conf`, `def_share.info`, `upnpc.conf`, `qpkg.conf`, `ssh/`, top-level `*.sh` scripts | AIDE, SHA-256 |
+| `/home/httpd/cgi-bin` (authLogin.cgi etc.), web root scripts, Apache binaries | AIDE |
+| `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/usr/local/*bin`, `/etc/init.d`, `/etc/profile`, `ld.so.preload`, `/root/.profile` | AIDE |
+| Start scripts of every installed app | AIDE |
+| `autorun.sh` on the boot flash (mounted read-only to copy) and the Autorun setting | text diff |
+| Cron table actually loaded (`crontab -l`) | text diff |
+| Installed apps (name, version, enabled), users, listening ports, UPnP forwards | text diff |
+| Programs running from `/tmp`, `/var/tmp`, `/dev/shm` or a deleted file; miner-like names | live, no baseline |
+
+AIDE checks content, owner and permissions only: the QTS root file system is rebuilt in RAM at
+every boot, so inode and time stamps change each boot.
+
+After a firmware update, an app update or a change you made yourself, accept the new state:
+
+```sh
+/opt/barnacle/barnacle.sh integrity          # check now (report in /opt/barnacle/log/integrity-*.log)
+/opt/barnacle/barnacle.sh integrity accept   # record the current state as the baseline
+```
+
+## Ransomware early warning
+
+`canary.sh` checks every 2 minutes:
+
+- **Canary files**: two decoy files in the root of each share in `CANARY_SHARES` (default: the
+  weekly scan list), named to sort first and last (`!000-canary-do-not-touch.docx`,
+  `zzz-canary-do-not-touch.xlsx`). Any change, rename or deletion is a critical alert.
+- **Ransom notes and extensions**: every 10 minutes, files created since the last look with names
+  used by NAS ransomware (DeadBolt, Qlocker, eCh0raix, AgeLocker, Checkmate) and common generic ones.
+- **Connection log bursts**: a client deleting or renaming more than `CONNLOG_BURST_THRESHOLD`
+  files within 5 minutes over SMB/AFP/FTP (from the QTS connection log).
+
+`CANARY_ACTION="stop-sharing"` also stops SMB, AFP, NFS and FTP when an alarm fires (off by
+default). Resume with `/opt/barnacle/barnacle.sh canary resume`; after a false alarm,
+`canary rearm`.
+
+## Health, check-up and status page
+
+- `health.sh` restarts clamd/freshclam if they died, warns about signatures older than
+  `SIG_MAX_AGE_DAYS`, low disk, a full `/tmp`, missed weekly scans or integrity checks, and
+  bursts of failed logins. It writes Prometheus metrics, pushes the Home Assistant sensor, pings
+  heartbeats, and checks daily for a newer Barnacle release.
+- `posture.sh` checks weekly: old firmware, UPnP, myQNAPcloud DDNS and Link, Telnet, SSH
+  password login and port, the default `admin` account, HTTPS, SMB 1, FTP, Web Server, and
+  failed logins over the week. Silence a finding with `POSTURE_IGNORE="<id> ..."`.
+- The status page shows engine, scans, integrity, canaries, check-up, quarantine and recent
+  events, with buttons for the common actions. It requires a QTS administrator session.
+
+## Notifications and monitoring
+
+See **[docs/integrations.md](docs/integrations.md)** for setup and curl test commands for
+ntfy, Mattermost, e-mail, Home Assistant (webhook, REST, MQTT), generic webhooks,
+healthchecks.io / Uptime Kuma, Prometheus / Grafana, remote syslog and VirusTotal.
+
+## Alert levels
+
+The QTS event log has three fixed levels, so each kind of event gets its own configurable level
+in `barnacle.conf`, and a tag in the message text:
+
+| Setting | Default | Event |
+|---|---|---|
+| `ALERT_CANARY` | critical | ransomware canary or indicators |
+| `ALERT_VIRUS` | error | infected file |
+| `ALERT_PROCESS` | error | suspicious process |
+| `ALERT_SERVICE_ERROR` | error | clamd failed to start |
+| `ALERT_INTEGRITY` | warning | file or state changed since baseline |
+| `ALERT_UPDATE_FAILED` | warning | signature download failed |
+| `ALERT_SCAN_ERROR` | warning | scan could not finish |
+| `ALERT_SCAN`, `ALERT_SIGS`, `ALERT_INTEGRITY_OK`, `ALERT_SERVICE` | info | routine events |
+
+Values: `critical`, `error`, `warning`, `info` or `off` (QTS logs critical as error; channels can use it) (written only to `/opt/barnacle/log/barnacle.log`).
+In Notification Center, a rule on keyword `[Barnacle:virus]` or `[Barnacle:process]` can send
+email or push for only those.
+
+## Commands (on the NAS)
+
+```sh
+/opt/barnacle/barnacle.sh status
+/opt/barnacle/barnacle.sh update            # official + extra signatures now
+/opt/barnacle/barnacle.sh sigs              # extra signatures only
+/opt/barnacle/barnacle.sh scan /share/Docs  # scan now (report in /opt/barnacle/log/scan-*.log, last 30 kept)
+/opt/barnacle/barnacle.sh scan             # run the weekly tier now
+/opt/barnacle/barnacle.sh scan --monthly   # run the monthly tier now
+/opt/barnacle/barnacle.sh notify test       # test all notification channels
+/opt/barnacle/barnacle.sh canary status     # deploy | check | rearm | resume | remove
+/opt/barnacle/barnacle.sh health            # health checks + summary now
+/opt/barnacle/barnacle.sh posture           # security check-up now
+/opt/barnacle/barnacle.sh quarantine list   # release <id> | delete <id>
+clamdscan --fdpass /some/file
+```
+
+## Choosing what to scan
+
+Scan the shares where files arrive from computers or the internet (downloads, home folders,
+public and upload shares, documents, web roots) weekly; lower-risk shares that still get new
+files monthly. Skip large media libraries, live database and container folders, and backup
+images: they are slow to scan, rarely carry malware, and backups are scanned at their source.
+
+QNAP Malware Remover can stay installed while QNAP still updates it for your model; Barnacle
+covers the same areas without it.
+
+## Building from source
+
+Needs Docker on the build machine and SSH access to a QNAP with **QDK** installed (QDK provides
+`qbuild`, which makes the `.qpkg`):
+
+```sh
+QNAP_HOST=admin@my-nas.example.com ./make-qpkg.sh          # newest ClamAV on clamav.net
+QNAP_HOST=admin@my-nas.example.com ./make-qpkg.sh 1.4.7    # a specific one (1.4.x is the LTS line)
+```
+
+This builds ClamAV and AIDE in Docker (`build/`), stages the package (`qpkg/`), runs `qbuild` on
+the NAS in a temporary folder, and copies `out/Barnacle_<version>.qpkg` back. The Barnacle
+version is in `BARNACLE_VERSION`.
+
+Signatures update on their own. The ClamAV engine itself is updated by installing a newer
+Barnacle release; the status page and an alert tell you when one is out.
+
+## Not included
+
+On-access scanning (`clamonacc`, needs fanotify, which QTS 4.x kernels do not support reliably)
+and the mail milter.
+
+## Layout
+
+- `build/` – Alpine build image (also builds AIDE) and the in-container build script
+- `qpkg/` – QDK project: `qpkg.cfg`, `package_routines`, icons, and in `shared/`: `barnacle.sh`
+  (service and commands), `sigs.sh`, `guard.sh`, `canary.sh`, `health.sh`, `posture.sh`,
+  `notify.sh`, `lib.sh`, `web/` (status page, metrics, JSON), `defaults/` (config templates)
+- `make-qpkg.sh` – build, package, and fetch the `.qpkg`
+- `docs/integrations.md` – alerting and monitoring setup with curl examples
+
+## Licence
+
+GPL-2.0 (see [LICENSE](LICENSE)). Bundled components keep their own licences, see
+[THIRD_PARTY.md](THIRD_PARTY.md).

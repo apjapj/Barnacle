@@ -1,0 +1,117 @@
+#!/bin/sh
+# QNAP integrity watchdog: an open-source stand-in for the checks QNAP Malware Remover does.
+#   guard.sh check    compare against the baseline, report to the QTS event log
+#   guard.sh accept   take the current state as the new baseline (after a firmware/app update)
+# Two parts:
+#   1. AIDE: SHA-256 of config files, CGI, system binaries, app scripts (see etc/aide.conf)
+#   2. state snapshots diffed as text: autorun.sh on the boot flash, live crontab, apps,
+#      users, listening ports, UPnP forwards, autorun setting
+# Plus live process checks that need no baseline (programs running from /tmp, miners).
+R=/opt/barnacle
+. $R/lib.sh
+I=$R/integrity
+ST=$I/state
+BL=$I/baseline
+CFG=$(readlink -f /etc/config)
+mkdir -p "$ST" "$BL" "$R/log"
+
+aide(){ $R/bin/aide --config="$I/aide.conf" "$@"; }
+
+render_aide_conf(){
+    apache=$(readlink -f /usr/local/apache/bin 2>/dev/null)
+    scripts=$(awk -F' = ' '/^Shell = /{print $2}' /etc/config/qpkg.conf | while read -r s; do
+        [ -f "$s" ] || continue
+        case $s in ($QPKG_ROOT/*) continue;; esac   # Barnacle's own files change by design
+        echo "$(readlink -f "$s" | sed 's/[.[\\*^$()+?{|]/\\&/g')\$ QTS"
+    done)
+    src=$I/aide.conf.template; [ -f "$R/etc/aide.conf" ] && src=$R/etc/aide.conf
+    [ -f "$src" ] || src=$R/defaults/aide.conf
+    sed -e "s|@R@|$(readlink -f $R)|g" -e "s|@CFG@|$CFG|g" -e "s|@APACHE@|${apache:-/usr/local/apache/bin}|g" "$src" |
+        awk -v s="$scripts" '$0=="@QPKG_SCRIPTS@"{print s; next} {print}' > "$I/aide.conf"
+}
+
+snapshot(){
+    # autorun.sh lives on the boot flash; mount it read-only just long enough to copy it
+    boot=$(/sbin/hal_app --get_boot_pd port_id=0 2>/dev/null)
+    m=/tmp/barnacle-flash.$$; : > "$ST/autorun.sh"
+    if [ -n "$boot" ] && mkdir -p $m && mount -t ext2 -o ro "${boot}6" $m 2>/dev/null; then
+        [ -f $m/autorun.sh ] && cat $m/autorun.sh > "$ST/autorun.sh"
+        umount $m
+    fi
+    rmdir $m 2>/dev/null
+    echo "Autorun=$(/sbin/getcfg Misc Autorun -d unset -f /etc/config/uLinux.conf)" > "$ST/settings.txt"
+    # the cron table actually loaded (malware sometimes edits only this copy)
+    crontab -l 2>/dev/null | grep -vE '^\s*#' | sort > "$ST/crontab-live.txt"
+    # installed apps: name, version, enabled, path
+    awk -F' = ' '/^\[/{n=$0} /^(Version|Enable|Install_Path) = /{v[n]=v[n] " " $1 "=" $2} END{for (k in v) print k v[k]}' \
+        /etc/config/qpkg.conf | sort > "$ST/apps.txt"
+    awk -F: '{print $1 ":" $3 ":" $4 ":" $7}' /etc/passwd | sort > "$ST/users.txt"
+    # listening ports (protocol, address:port, program)
+    netstat -tulnp 2>/dev/null | awk 'NR>2 && ($1 ~ /^(tcp|udp)/){p=$NF; sub(/^[0-9]+\//,"",p); print $1, $4, p}' | sort -u > "$ST/ports.txt"
+    /sbin/getcfg UPnP_Global Enable -d FALSE -f /etc/config/upnpc.conf > "$ST/upnp.txt"
+    grep -E '^\[SVC_' -A3 /etc/config/upnpc.conf 2>/dev/null >> "$ST/upnp.txt"
+}
+
+process_check(){ # live checks, reported as errors
+    out=""
+    for p in /proc/[0-9]*; do
+        exe=$(readlink "$p/exe" 2>/dev/null) || continue
+        case $exe in
+            /tmp/*|/var/tmp/*|/dev/shm/*|*" (deleted)") ;;
+            *) continue;;
+        esac
+        case $exe in $QPKG_ROOT/*) continue;; esac
+        out="$out\n  pid ${p#/proc/}: $exe ($(tr '\0' ' ' < $p/cmdline 2>/dev/null | cut -c1-120))"
+    done
+    m=$(ps 2>/dev/null | grep -iE 'xmrig|xmr-stak|minerd|kdevtmpfsi|kinsing|cpuminer|nanominer|t-rex|\.xmr' | grep -v grep)
+    [ -n "$m" ] && out="$out\n  miner-like process: $m"
+    printf "%b" "$out" | sed '/^$/d'
+}
+
+accept(){
+    render_aide_conf; snapshot
+    rm -rf "$BL" && mkdir -p "$BL" && cp -a "$ST/." "$BL/"
+    aide --init >/dev/null 2>&1; rc=$?
+    if [ $rc -ne 0 ] || [ ! -f "$I/aide.db.new.gz" ]; then echo "aide --init failed ($rc)"; alert integrity "baseline could not be created"; exit 1; fi
+    mv "$I/aide.db.new.gz" "$I/aide.db.gz"
+    date '+%F %T' > "$I/baseline-date"
+    alert integrity-ok "baseline recorded"
+    echo "baseline recorded"
+}
+
+check(){
+    [ -f "$I/aide.db.gz" ] || { accept; exit 0; }
+    render_aide_conf; snapshot
+    rep=$R/log/integrity-$(date +%Y%m%d-%H%M%S).log
+    {
+        echo "Integrity check $(date '+%F %T'), baseline from $(cat $I/baseline-date 2>/dev/null)"
+        echo; echo "== State differences (baseline -> now)"
+        diff -r "$BL" "$ST" 2>&1 | grep -vE '^(diff|Only in .* : No such)' ; true
+        echo; echo "== File changes (AIDE)"
+        aide --check 2>&1; echo "aide exit $?" 
+        echo; echo "== Processes"
+    } > "$rep"
+    procs=$(process_check); echo "${procs:-  none suspicious}" >> "$rep"
+    statediff=$(diff -rq "$BL" "$ST" 2>/dev/null | sed "s|$BL/||;s|$ST/||" | awk '{print $NF}' | tr '\n' ' ')
+    aidesum=$(grep -E '^[fdl][^:]*: /' "$rep" | sed 's|^[^:]*: ||' | head -8 | tr '\n' ' ')
+    naide=$(grep -cE '^(f|d|l)[^:]*: ' "$rep")
+    if [ -n "$procs" ]; then
+        alert process "suspicious process(es) running: $(echo "$procs" | head -3 | tr -s " " | tr "\n" ";"), report: $rep"
+    fi
+    if [ -n "$statediff" ] || [ "$naide" -gt 0 ]; then
+        alert integrity "changes since baseline (${statediff:+state: $statediff}${naide:+files: $naide $aidesum}), report: $rep. If expected run: /opt/barnacle/barnacle.sh integrity accept"
+        status=1
+    else
+        [ -z "$procs" ] && alert integrity-ok "no changes"
+        status=0
+    fi
+    ls -1t $R/log/integrity-*.log 2>/dev/null | tail -n +31 | xargs rm -f
+    cat "$rep"
+    return $status
+}
+
+case "$1" in
+    check) check;;
+    accept|init) accept;;
+    *) echo "Usage: $0 {check|accept}"; exit 1;;
+esac
