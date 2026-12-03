@@ -8,7 +8,7 @@ RUN apk add --no-cache build-base cmake ninja rust cargo python3 curl \
       flex bison pcre2-dev libgcrypt-dev libgpg-error-dev acl-dev attr-dev autoconf automake pkgconf
 WORKDIR /work
 # AIDE (file integrity checker) is not packaged for Alpine, so build it here.
-ARG AIDE_VERSION=0.19.2
+ARG AIDE_VERSION=0.19.5
 COPY checksums.sha256 /checksums.sha256
 RUN cd /tmp && curl -sSfLO https://github.com/aide/aide/releases/download/v${AIDE_VERSION}/aide-${AIDE_VERSION}.tar.gz \
  && grep " aide-${AIDE_VERSION}.tar.gz$" /checksums.sha256 | sha256sum -c - \
