@@ -12,7 +12,8 @@
 #   health                      run health checks, metrics, Home Assistant sensors now (health.sh)
 #   posture                     run the security check-up now (posture.sh)
 #   quarantine list|release <id>|delete <id>
-#   advisories [check|list]     QNAP security advisories (CISA KEV, NVD, CERT/CC)
+#   advisories [check|list|components]  security advisories (CISA KEV, NVD, CERT/CC, QNAP) and QTS's components
+#   exposure [check|report]     is the NAS reachable from the internet? (connections, router UPnP, lookup)
 CONF=/etc/config/qpkg.conf
 QPKG_NAME=Barnacle
 QPKG_ROOT=$(/sbin/getcfg $QPKG_NAME Install_Path -f $CONF)
@@ -31,7 +32,7 @@ load_settings(){
     : "${EXTRA_SIGS_SCHEDULE=45 */6 * * *}" "${INTEGRITY_SCHEDULE=15 4 * * *}"
     : "${RANSOM_SCHEDULE=*/2 * * * *}" "${HEALTH_SCHEDULE=*/15 * * * *}"
     : "${POSTURE_SCHEDULE=0 7 * * 1}" "${DIGEST_SCHEDULE=30 7 * * *}" "${DIGEST=daily}"
-    : "${ADVISORY_SCHEDULE=20 6 * * *}"
+    : "${ADVISORY_SCHEDULE=20 6 * * *}" "${EXPOSURE_SCHEDULE=40 6 * * *}"
 }
 
 render(){ # template -> etc/ (only if the user has no copy yet)
@@ -97,6 +98,8 @@ cron_set(){
         echo "$HEALTH_SCHEDULE $R/health.sh run >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$ADVISORY_SCHEDULE" ] && \
         echo "$ADVISORY_SCHEDULE $R/advisories.sh check >/dev/null 2>&1 $TAG" >> $CT
+    [ -n "$EXPOSURE_SCHEDULE" ] && \
+        echo "$EXPOSURE_SCHEDULE $R/exposure.sh check >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$POSTURE_SCHEDULE" ] && \
         echo "$POSTURE_SCHEDULE $R/posture.sh >/dev/null 2>&1 $TAG" >> $CT
     if [ -n "$DIGEST_SCHEDULE" ] && [ "$DIGEST" != off ]; then
@@ -332,10 +335,11 @@ case "$1" in
                f=$CLAM_VIRUSEVENT_FILENAME; ( alert "$c" "$m $(vt_lookup "$f")" ) >/dev/null 2>&1 &
            else alert "$c" "$m"; fi;;
     advisories) shift; $R/advisories.sh "${1:-list}";;
+    exposure) shift; load_settings; $R/exposure.sh "${1:-check}";;
     notify) shift; $R/notify.sh "${@:-test}";;
     canary) shift; $R/canary.sh "${1:-status}";;
     health) $R/health.sh run; $R/health.sh summary;;
     posture) $R/posture.sh;;
     quarantine) shift; quarantine "$@";;
-    *) echo "Usage: $0 {start|stop|restart|status|update|sigs|integrity [check|accept]|scan [--monthly|paths]|notify test|digest|canary ...|health|posture|quarantine ...|event category msg}"; exit 1;;
+    *) echo "Usage: $0 {start|stop|restart|status|update|sigs|integrity [check|accept]|scan [--monthly|paths]|notify test|digest|canary ...|health|posture|exposure [check|report]|advisories [check|list|components]|quarantine ...|event category msg}"; exit 1;;
 esac

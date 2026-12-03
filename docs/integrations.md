@@ -209,7 +209,8 @@ HA_TOKEN="eyJhbGciOi..."
 Every 15 minutes the NAS sets `sensor.barnacle_mynas`. State: `ok`, `degraded`, `changed`,
 `alert` or `ransomware`. Attributes: `clamd_up`, `db_daily_version`, `db_age_hours`,
 `last_weekly_scan`, `weekly_infected`, `integrity_changes`, `canary_tripped`,
-`posture_findings`, `login_failures_24h`, `errors_24h`, `update_available`.
+`posture_findings`, `internet_exposed` (1/0/-1), `advisories_critical`, `login_failures_24h`,
+`errors_24h`, `update_available`.
 
 States set this way do not survive an HA restart, but they come back within 15 minutes.
 
@@ -375,7 +376,8 @@ Metrics (all labelled `host`):
 | `barnacle_integrity_last_timestamp`, `_integrity_file_changes`, `_integrity_state_changes` | watchdog |
 | `barnacle_canary_tripped`, `barnacle_canary_files` | ransomware canaries |
 | `barnacle_quarantine_files`, `barnacle_disk_free_bytes`, `barnacle_clamd_rss_bytes` | housekeeping |
-| `barnacle_advisories_relevant`, `barnacle_advisories_exploited` | QNAP advisories (90 days) / exploited (KEV) |
+| `barnacle_advisories_relevant`, `barnacle_advisories_exploited`, `barnacle_advisories_critical` | advisories (90 days) / exploited (KEV) / critical or exploited |
+| `barnacle_exposure_status`, `barnacle_router_upnp`, `barnacle_components_eol` | 1 = reachable from the internet (0 no sign, -1 not checked); router UPnP on; end-of-life QTS components |
 | `barnacle_clock_offset_seconds`, `barnacle_net_reachable`, `barnacle_net_failing_runs` | clock and connectivity |
 | `barnacle_posture_findings`, `barnacle_login_failures_24h`, `barnacle_errors_24h` | security |
 | `barnacle_update_available`, `barnacle_last_health_timestamp` | updates, liveness |
@@ -386,6 +388,10 @@ Alert rules:
 groups:
   - name: barnacle
     rules:
+      - alert: NasInternetExposed
+        expr: barnacle_exposure_status == 1
+        labels: { severity: critical }
+        annotations: { summary: "NAS {{ $labels.host }} is reachable from the internet" }
       - alert: NasRansomwareCanary
         expr: barnacle_canary_tripped == 1
         labels: { severity: critical }
@@ -489,7 +495,9 @@ themselves logged as `[Barnacle:service]` events.
 | `update-available` | warning | health.sh | Newer Barnacle (or ClamAV) release |
 | `advisory-kev` | error | advisories.sh | Actively exploited QNAP vulnerability (CISA KEV) |
 | `advisory-critical` | error | advisories.sh | Critical QNAP CVE that mentions QTS or an installed app |
-| `advisory` | warning | advisories.sh | QNAP CVE or CERT/CC note that mentions QTS or an installed app |
+| `advisory` | warning | advisories.sh | QNAP CVE, QNAP advisory, component CVE (HIGH) or CERT/CC note that concerns this NAS |
+| `exposure` | error | exposure.sh | The NAS looks reachable from the internet (inbound connections, logins, router UPnP forwards, lookup) |
+| `exposure-ok` | info | exposure.sh | No sign of internet exposure any more |
 | `scan-error` | warning | scan | Scan could not finish |
 | `scan`, `sigs`, `integrity-ok`, `posture-ok`, `quarantine`, `service`, `test` | info | various | Routine events |
 

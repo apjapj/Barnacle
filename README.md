@@ -26,7 +26,12 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
   listening ports, UPnP, CGI files), modelled on what QNAP Malware Remover checks.
 - **Weekly security check-up** of QTS settings (UPnP, myQNAPcloud, SSH, SMB 1, admin account, NTP, ...).
 - **Security advisories**: daily check of CISA's Known Exploited Vulnerabilities, QNAP's own CVEs
-  (via NVD) and CERT/CC notes, with alerts for items that mention QTS or an app installed on the NAS.
+  (via NVD), QNAP's advisory feed and CERT/CC notes, with alerts for items that mention QTS or an
+  app installed on the NAS. QTS's own PHP, Apache, OpenSSL, Samba and OpenSSH versions are matched
+  against NVD, and end-of-life components are reported.
+- **Internet exposure check**: connections from the internet, router UPnP port forwards to the NAS,
+  router UPnP itself, and (opt-in) Shodan's record of open ports. QNAP's advice is to keep the NAS
+  off the internet; this tells you whether it is.
 - **Self-monitoring**: restarts its own services, warns about stale signatures, missed scans,
   low disk, failed-login bursts, a wrong clock and lost internet connectivity, and checks
   its own files for tampering.
@@ -93,6 +98,7 @@ compiled into ClamAV.
 | `canary.sh` (cron, every 2 min) | Ransomware early warning: canary files, ransom-note/extension search, SMB delete/rename bursts |
 | `health.sh` (cron, every 15 min) | Self-repair, stale signatures, disk, missed jobs, failed logins, metrics, update check, Home Assistant sensor |
 | `posture.sh` (cron, Monday 07:00) | Security check-up of QTS settings |
+| `exposure.sh` (cron, daily 06:40; sampling every 15 min) | Internet exposure check |
 | `notify.sh` | ntfy, Mattermost, e-mail, Home Assistant, webhook; dedupe, quiet hours, daily digest |
 | Status page | App Center → Open, or `/cgi-bin/qpkg/Barnacle/index.cgi` (QTS admin login), plus `metrics.cgi` and `status.cgi` |
 | `/usr/bin/clamscan`, `clamdscan`, `freshclam`, ... | Symlinks to the wrappers, recreated at each start |
@@ -189,7 +195,8 @@ default). Resume with `/opt/barnacle/barnacle.sh canary resume`; after a false a
   heartbeats, and checks daily for a newer Barnacle release.
 - `posture.sh` checks weekly: old firmware, UPnP, myQNAPcloud DDNS and Link, Telnet, SSH
   password login and port, the default `admin` account, HTTPS, SMB 1, FTP, Web Server, and
-  failed logins over the week. Silence a finding with `POSTURE_IGNORE="<id> ..."`.
+  failed logins over the week, end-of-life QTS components, internet exposure and router UPnP.
+  Silence a finding with `POSTURE_IGNORE="<id> ..."`.
 - The status page shows engine, scans, integrity, canaries, check-up, quarantine and recent
   events, with buttons for the common actions. It requires a QTS administrator session.
 
@@ -234,6 +241,8 @@ email or push for only those.
 /opt/barnacle/barnacle.sh posture           # security check-up now
 /opt/barnacle/barnacle.sh quarantine list   # release <id> | delete <id>
 /opt/barnacle/barnacle.sh advisories        # QNAP security advisories relevant to this NAS
+/opt/barnacle/barnacle.sh advisories components   # QTS's PHP, Apache, OpenSSL, Samba, OpenSSH, kernel
+/opt/barnacle/barnacle.sh exposure          # is the NAS reachable from the internet? (report)
 clamdscan --fdpass /some/file
 ```
 
@@ -270,19 +279,57 @@ than in a public issue.
 
 ## Security advisories
 
-`advisories.sh` runs daily (`ADVISORY_SCHEDULE`, default 06:20) and reads three public sources,
+`advisories.sh` runs daily (`ADVISORY_SCHEDULE`, default 06:20) and reads these public sources,
 no API keys needed:
 
 | Source | What | Alert |
 |---|---|---|
 | CISA Known Exploited Vulnerabilities | QNAP flaws that are actively exploited | error |
 | NVD, CVEs published by QNAP | advisories that mention QTS or an app installed on this NAS | warning (error if critical) |
+| QNAP security advisory feed (QSA) | QNAP advisories naming QTS, "multiple QNAP products" or an installed app, including flaws in components QNAP ships (for example PHP2Shell, QSA-26-18) | warning (error if QNAP rates it Critical) |
+| NVD, by component version | HIGH/CRITICAL CVEs for the exact versions of QTS's own PHP, Apache, OpenSSL, Samba and OpenSSH on this NAS | warning (error if critical) |
 | CERT/CC Vulnerability Notes | notes that mention QNAP or QTS | warning |
 
-The first run records everything already published and sends one summary. Matching is by
-name, so an alert means "this mentions something you run, check whether it applies to your
-version". On QTS 4.x many QTS issues have no fix for older models: keep the NAS off the internet.
-QNAP's advisory web page itself is protected against automated access and is not scraped.
+Each source records what is already published on its first run and sends one summary. An alert
+means "this concerns something you run, check whether it applies". Version matching uses NVD's
+data, so a CVE in an Apache or PHP module QTS does not use can still show up. When the exposure
+check finds the NAS reachable from the internet, advisory alerts say so.
+
+QTS 4.x ships PHP 5.6, OpenSSL 1.0.2 and Samba 4.4, which upstream stopped fixing years ago, and
+QNAP does not update them on QTS 4.x. The check-up lists such end-of-life components. The only
+real protection is keeping the NAS off the internet.
+
+```sh
+/opt/barnacle/barnacle.sh advisories components   # versions and end-of-life status
+```
+
+## Internet exposure
+
+QNAP recommends that a NAS is never reachable directly from the internet. `exposure.sh` checks
+whether it is, daily (`EXPOSURE_SCHEDULE`, default 06:40), and samples connections every 15 min:
+
+| Check | How | Finding |
+|---|---|---|
+| Connections from the internet | connection tracking table and live connections: a public address connected to a port the NAS listens on | `exposure-inbound` (error) |
+| Logins from the internet | QTS connection log, last 7 days | `exposure-logins` (error) |
+| Router UPnP port forwards | asks the router (UPnP IGD, QTS's own `upnpc`) for its port mappings and lists those pointing at the NAS | `exposure-upnp` (error) |
+| Router UPnP on | the router answered UPnP at all: any LAN device can open ports | `router-upnp` (check-up) |
+| Internet lookup (opt-in) | `EXPOSURE_LOOKUP="yes"`: Shodan InternetDB's record of open ports on your public IP. This sends the IP to Shodan (and to api.ipify.org when the router does not report it) | `exposure-lookup` (error) |
+| Risky listeners | services on all addresses that should never be forwarded (VNC, Docker API, Download Station, Plex, SMB, ...) | `services` (report only) |
+
+Addresses inside the NAS's own networks (including LAN clients using global IPv6 addresses) are
+not counted as internet. A DMZ or manual port forward cannot be read from the router, but once anyone on the internet
+connects (and scanners do within hours) it shows up as an inbound connection. The alert repeats
+when the findings change, or weekly while they stay. Category `exposure-ok` reports the all-clear.
+
+What to do: remove port forwards and DMZ entries for the NAS, turn off UPnP in QTS (myQNAPcloud >
+Auto Router Configuration), in apps such as Download Station, and on the router; turn off
+myQNAPcloud Link and DDNS; for remote access use a VPN on the router.
+
+```sh
+/opt/barnacle/barnacle.sh exposure check    # run now
+/opt/barnacle/barnacle.sh exposure report   # last report
+```
 
 ```sh
 /opt/barnacle/barnacle.sh advisories          # list the relevant items

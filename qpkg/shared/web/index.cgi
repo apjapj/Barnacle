@@ -22,6 +22,7 @@ if [ "${REQUEST_METHOD:-GET}" = POST ]; then
         accept)      $R/guard.sh accept >/dev/null 2>&1; msg="Current state recorded as the integrity baseline.";;
         acceptupdate) $R/guard.sh check >/dev/null 2>&1; $R/guard.sh accept >/dev/null 2>&1; msg="Changes from the Barnacle update accepted; the integrity baseline is renewed.";;
         posture)     $R/posture.sh >/dev/null 2>&1; msg="Security check-up done.";;
+        exposure)    $R/exposure.sh check >/dev/null 2>&1; $R/posture.sh >/dev/null 2>&1; msg="Internet exposure check done.";;
         rearm)       $R/canary.sh rearm >/dev/null 2>&1; msg="Canaries re-armed.";;
         resume)      $R/canary.sh resume >/dev/null 2>&1; msg="File sharing resumed and canaries re-armed.";;
         notifytest)  $R/notify.sh test >/dev/null 2>&1; msg="Test notification sent to all channels.";;
@@ -98,8 +99,10 @@ $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$upd
 <tr><td>Failed logins (24 h)</td><td>$login_failures_24h</td></tr>
 <tr><td>Internet</td><td>$( [ "${net_failing_runs:-0}" -ge 2 ] && badge bad "problem" || badge ok "${net_reachable:-0}/${net_targets:-0} reachable")</td></tr>
 <tr><td>Clock</td><td>$( [ "${clock_offset_seconds#-}" -gt 120 ] && badge warn "${clock_offset_seconds}s off" || echo "${clock_offset_seconds}s off internet time")</td></tr>
-<tr><td>Advisories</td><td>$( [ "${advisories_exploited:-0}" -gt 0 ] && badge bad "$advisories_exploited exploited" )$( [ "${advisories_relevant:-0}" -gt 0 ] && badge warn "$advisories_relevant relevant" || badge ok none) <small style='color:var(--mut)'>last 90 days</small></td></tr>
-</table><p>$(btn integrity 'Check system files' '' 'Integrity watchdog: compare system files, crontab, autorun.sh, apps, users and open ports with the baseline (takes a few seconds)') $(btn accept 'Accept changes as normal' '' 'Record the current state as the new baseline, after a firmware or app update or a change you made yourself') $(btn posture 'Check QTS settings' '' 'Security check-up: look for risky QTS settings such as UPnP, SMB 1, Telnet or the default admin account')</p></div>
+<tr><td>Internet exposure</td><td>$(case $exposure_status in (1) badge bad "reachable from the internet";; (0) badge ok "no sign";; (*) echo "not checked yet";; esac)$( [ "$router_upnp" = 1 ] && echo " $(badge warn "router UPnP on")")</td></tr>
+<tr><td>QTS components</td><td>$( [ "${components_eol:-0}" -gt 0 ] && badge warn "$components_eol end-of-life" || badge ok current)</td></tr>
+<tr><td>Advisories</td><td>$( [ "${advisories_exploited:-0}" -gt 0 ] && badge bad "$advisories_exploited exploited" )$( [ "${advisories_critical:-0}" -gt "${advisories_exploited:-0}" ] && badge bad "$(( advisories_critical - advisories_exploited )) critical" )$( [ "${advisories_relevant:-0}" -gt 0 ] && badge warn "$advisories_relevant relevant" || badge ok none) <small style='color:var(--mut)'>last 90 days</small></td></tr>
+</table><p>$(btn integrity 'Check system files' '' 'Integrity watchdog: compare system files, crontab, autorun.sh, apps, users and open ports with the baseline (takes a few seconds)') $(btn accept 'Accept changes as normal' '' 'Record the current state as the new baseline, after a firmware or app update or a change you made yourself') $(btn posture 'Check QTS settings' '' 'Security check-up: look for risky QTS settings such as UPnP, SMB 1, Telnet or the default admin account') $(btn exposure 'Check internet exposure' '' 'Look for connections from the internet and router UPnP port forwards to the NAS (takes up to 30 seconds)')</p></div>
 </div>
 H
 i=$(ls -1t $QPKG_ROOT/log/integrity-*.log 2>/dev/null | head -1)
@@ -108,15 +111,18 @@ if [ -n "$i" ] && [ $(( integrity_changes + integrity_state_changes )) -gt 0 ]; 
 fi
 A=$QPKG_ROOT/run/advisories/relevant
 if [ -s "$A" ]; then
-    echo "<div class=card style='margin-top:12px'><h2>QNAP security advisories that mention QTS or an installed app</h2><table class=list>"
-    sort -r "$A" | head -12 | while IFS='|' read -r d src id sev sum; do
-        case $id in CVE-*) u="https://nvd.nist.gov/vuln/detail/$id";; VU#*) u="https://kb.cert.org/vuls/id/${id#VU#}/";; *) u="";; esac
+    echo "<div class=card style='margin-top:12px'><h2>Security advisories for this NAS</h2><table class=list>"
+    # exploited and critical first, then newest
+    awk -F'|' '{r=3; if ($4=="EXPLOITED") r=0; else if ($4=="CRITICAL") r=1; else if ($4=="HIGH") r=2; print r "|" $0}' "$A" \
+        | sort -t'|' -k1,1n -k2,2r | cut -d'|' -f2- | head -15 | while IFS='|' read -r d src id sev sum; do
+        case $id in CVE-*) u="https://nvd.nist.gov/vuln/detail/$id";; VU#*) u="https://kb.cert.org/vuls/id/${id#VU#}/";; QSA-*) u="https://www.qnap.com/en/security-advisory/$id";; *) u="";; esac
         case $sev in EXPLOITED|CRITICAL) b=$(badge bad "$sev");; HIGH) b=$(badge warn "$sev");; MEDIUM|LOW|NOTE) b="<span class='b' style='background:var(--mut)'>$(echo "$sev" | html)</span>";; *) b="";; esac
         [ ${#sum} -ge 195 ] && sum="${sum% *} …"
         echo "<tr><td>$(echo "$d" | html)<br><a href='$(echo "$u" | html)' target=_blank rel=noopener style='color:inherit'>$(echo "$id" | html)</a> $b</td><td><small>$(echo "$sum" | html)</small></td></tr>"
     done
-    echo "</table><p><small>Matching is by name: check whether each item applies to your model and version. Sources: CISA KEV, NVD (CVEs published by QNAP), CERT/CC.</small></p></div>"
+    echo "</table><p><small>Check whether each item applies to your model and version. Sources: CISA KEV, NVD (CVEs published by QNAP, and CVEs matching the exact versions of QTS's PHP, Apache, OpenSSL, Samba and OpenSSH), CERT/CC, QNAP's advisory feed. Full list: export below.</small></p></div>"
 fi
+[ "$exposure_status" = 1 ] && echo "<div class=card style='margin-top:12px'><h2>Internet exposure</h2><pre>$(sed 1,2d $QPKG_ROOT/run/exposure/report | html)</pre></div>"
 p=$(ls -1t $QPKG_ROOT/log/posture-*.log 2>/dev/null | head -1)
 [ -n "$p" ] && [ "$posture_findings" -gt 0 ] && echo "<div class=card style='margin-top:12px'><h2>QTS settings check-up</h2><pre>$(sed 1d "$p" | html)</pre></div>"
 if ls -d $QPKG_ROOT/quarantine/.meta/*/ >/dev/null 2>&1; then
@@ -131,6 +137,6 @@ fi
 echo "<div class=card style='margin-top:12px'><h2>Recent events</h2><pre>$(tail -40 $QPKG_ROOT/log/barnacle.log | tac 2>/dev/null | html || tail -40 $QPKG_ROOT/log/barnacle.log | html)</pre>"
 iport=$(ps 2>/dev/null | grep '[_]thttpd_' | grep -o -- '-p [0-9]*' | head -1 | cut -d' ' -f2)
 echo "<p><small>App Center repository URL (App Center &gt; Settings &gt; App Repository): <code>http://127.0.0.1:${iport:-58080}/cgi-bin/qpkg/Barnacle/repo.cgi</code></small></p>"
-echo "<p><small>Export: advisories <a href='export.cgi?what=advisories&amp;format=csv'>CSV</a> / <a href='export.cgi?what=advisories&amp;format=txt'>TXT</a> · events (30 days) <a href='export.cgi?what=events&amp;format=csv'>CSV</a> / <a href='export.cgi?what=events&amp;format=txt'>TXT</a> · QTS settings check-up <a href='export.cgi?what=posture&amp;format=csv'>CSV</a> / <a href='export.cgi?what=posture&amp;format=txt'>TXT</a> · status <a href='export.cgi?what=status&amp;format=csv'>CSV</a> / <a href='export.cgi?what=status&amp;format=txt'>TXT</a></small></p>"
+echo "<p><small>Export: advisories <a href='export.cgi?what=advisories&amp;format=csv'>CSV</a> / <a href='export.cgi?what=advisories&amp;format=txt'>TXT</a> · events (30 days) <a href='export.cgi?what=events&amp;format=csv'>CSV</a> / <a href='export.cgi?what=events&amp;format=txt'>TXT</a> · QTS settings check-up <a href='export.cgi?what=posture&amp;format=csv'>CSV</a> / <a href='export.cgi?what=posture&amp;format=txt'>TXT</a> · internet exposure <a href='export.cgi?what=exposure&amp;format=txt'>TXT</a> · QTS components <a href='export.cgi?what=components&amp;format=csv'>CSV</a> / <a href='export.cgi?what=components&amp;format=txt'>TXT</a> · status <a href='export.cgi?what=status&amp;format=csv'>CSV</a> / <a href='export.cgi?what=status&amp;format=txt'>TXT</a></small></p>"
 echo "<p>$(btn notifytest 'Send test notification' '' 'Send a test message to every notification channel set up in notify.conf') <a style='color:var(--mut)' href='metrics.cgi'>metrics</a> · <a style='color:var(--mut)' href='status.cgi'>status.json</a></p></div>"
 echo "</main></body></html>"

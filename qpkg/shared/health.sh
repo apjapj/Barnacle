@@ -58,6 +58,12 @@ raw_vars(){
     echo "net_targets=$(cat $ST/net.total 2>/dev/null || echo 0)"
     echo "net_failing_runs=$(cat $ST/net.failcount 2>/dev/null || echo 0)"
     echo "advisories_relevant=$(awk -F'|' -v c="$(date -d "@$(( $(now) - 90*86400 ))" '+%F')" '$1 >= c' $QPKG_ROOT/run/advisories/relevant 2>/dev/null | wc -l)"
+    X=$QPKG_ROOT/run/exposure
+    echo "exposure_status=$( [ -f $X/report ] && { [ -f $X/exposed ] && echo 1 || echo 0; } || echo -1)"
+    echo "exposure_findings=$(cat $X/count 2>/dev/null || echo 0)"
+    echo "router_upnp=$( [ "$(cat $X/router_upnp 2>/dev/null)" = on ] && echo 1 || echo 0)"
+    echo "components_eol=$(awk -F'|' '$4==1' $QPKG_ROOT/run/advisories/components 2>/dev/null | wc -l)"
+    echo "advisories_critical=$(awk -F'|' -v c="$(date -d "@$(( $(now) - 90*86400 ))" '+%F')" '$1 >= c && ($4=="CRITICAL" || $4=="EXPLOITED")' $QPKG_ROOT/run/advisories/relevant 2>/dev/null | wc -l)"
     echo "advisories_exploited=$(grep -c '|kev|' $QPKG_ROOT/run/advisories/relevant 2>/dev/null || echo 0)"
     echo "events_errors_24h=$(awk -v s="$(date -d "@$(( $(now) - 86400 ))" '+%F %T')" 'substr($0,1,19) > s && /\/(error|critical)\]/' $QPKG_ROOT/log/barnacle.log 2>/dev/null | wc -l)"
 }
@@ -120,6 +126,10 @@ metrics(){ # Prometheus text format
     m net_failing_runs "$net_failing_runs" "Consecutive health runs with connectivity problems"
     m advisories_relevant "$advisories_relevant" "QNAP advisories in the last 90 days that mention QTS or an installed app"
     m advisories_exploited "$advisories_exploited" "Actively exploited QNAP vulnerabilities seen (CISA KEV)"
+    m advisories_critical "$advisories_critical" "Critical or exploited advisories in the last 90 days (all sources)"
+    m exposure_status "$exposure_status" "1 = the NAS looks reachable from the internet, 0 = no sign, -1 = not checked"
+    m router_upnp "$router_upnp" "1 = the router has UPnP turned on"
+    m components_eol "$components_eol" "QTS components whose upstream support has ended"
 }
 
 ha_state(){ # sensor.<entity> in Home Assistant via REST (attributes carry the details)
@@ -132,7 +142,7 @@ ha_state(){ # sensor.<entity> in Home Assistant via REST (attributes carry the d
     [ "$integrity_changes" -gt 0 ] || [ "$integrity_state_changes" -gt 0 ] && status=changed
     [ "$events_errors_24h" -gt 0 ] && status=alert
     [ "$canary_tripped" = 1 ] && status=ransomware
-    body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
+    body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"internet_exposed\":$exposure_status,\"advisories_critical\":$advisories_critical,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
     curl_cfg url "$HA_URL/api/states/sensor.barnacle_$h" header "Authorization: Bearer $HA_TOKEN" \
         | $R/bin/curl -K - -sS -m 20 -o /dev/null -H 'Content-Type: application/json' --data-raw "$body" 2>>$QPKG_ROOT/log/barnacle.log
 }
@@ -293,6 +303,7 @@ run(){
     update_check
     engine_check
     $R/guard.sh self-check >/dev/null 2>&1   # Barnacle's own files, every 15 minutes
+    [ -n "${EXPOSURE_SCHEDULE-on}" ] && $R/exposure.sh sample >/dev/null 2>&1   # inbound connections from the internet
     metrics > "$QPKG_ROOT/run/metrics.prom.tmp" && mv "$QPKG_ROOT/run/metrics.prom.tmp" "$QPKG_ROOT/run/metrics.prom"
     [ -n "${PUSHGATEWAY_URL:-}" ] && curl_cfg url "$PUSHGATEWAY_URL/metrics/job/barnacle/instance/$(hostname)" \
         | $R/bin/curl -K - -sS -m 20 --data-binary @"$QPKG_ROOT/run/metrics.prom" >/dev/null 2>&1
@@ -312,6 +323,7 @@ summary(){
     echo "Status: clamd $( [ "$clamd_up" = 1 ] && echo running || echo DOWN), signatures $db_daily_version ($(( db_age_seconds / 3600 )) h old)"
     [ "${scan_weekly_last:-0}" -gt 0 ] && echo "Last weekly scan: $(date -d @$scan_weekly_last '+%F %T') (${scan_weekly_infected:-0} infected)" || echo "Last weekly scan: not run yet"
     echo "Integrity: $integrity_changes file / $integrity_state_changes state changes. Canaries: $canary_files files, tripped=$canary_tripped"
+    echo "Internet exposure: $(case $exposure_status in (1) echo EXPOSED;; (0) echo "no sign";; (*) echo "not checked yet";; esac). Critical advisories (90 days): $advisories_critical"
     echo "Security check-up findings: $( [ "$posture_findings" -ge 0 ] && echo $posture_findings || echo 'not run yet'). Failed logins (24 h): $login_failures_24h"
     [ -n "$update_available" ] && echo "Update available: $update_available"
     return 0

@@ -34,8 +34,22 @@ A=$QPKG_ROOT/run/advisories/relevant
 if [ -s "$A" ] && ! ign advisories; then
     c=$(date -d "@$(( $(now) - 90*86400 ))" '+%F')
     k=$(awk -F'|' -v c="$c" '$1 >= c && $2=="kev"' "$A" | wc -l); a=$(awk -F'|' -v c="$c" '$1 >= c' "$A" | wc -l)
-    [ "$a" -gt 0 ] && add advisories "$a QNAP security advisor$( [ "$a" = 1 ] && echo y || echo ies) in the last 90 days mention QTS or an installed app$( [ "$k" -gt 0 ] && echo " ($k actively exploited)"); see /opt/barnacle/barnacle.sh advisories"
+    cr=$(awk -F'|' -v c="$c" '$1 >= c && $4=="CRITICAL"' "$A" | wc -l)
+    [ "$a" -gt 0 ] && add advisories "$a security advisor$( [ "$a" = 1 ] && echo y || echo ies) in the last 90 days concern QTS, its components or an installed app$( [ "$k" -gt 0 ] && echo ", $k actively exploited")$( [ "$cr" -gt 0 ] && echo ", $cr critical"); see /opt/barnacle/barnacle.sh advisories"
 fi
+# QTS's own components whose upstream support has ended (advisories.sh components)
+C=$QPKG_ROOT/run/advisories/components
+if [ -s "$C" ] && ! ign components; then
+    e=$(awk -F'|' '$4==1 {printf "%s %s, ", $1, $2}' "$C")
+    [ -n "$e" ] && add components "QTS's own ${e%, } no longer get upstream security fixes, and QNAP does not update them on QTS 4.x. Keep the NAS off the internet."
+fi
+# internet exposure (exposure.sh, daily)
+X=$QPKG_ROOT/run/exposure
+if [ -f "$X/exposed" ] && ! ign exposure; then
+    why=$(sed -n 's/^- \[exposure-\([a-z]*\)\].*/\1/p' "$X/report" 2>/dev/null | sed 's/^inbound$/connections from the internet/; s/^logins$/logins from the internet/; s/^upnp$/router UPnP port forwards/; s/^lookup$/open ports seen by Shodan/' | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+    add exposure "The NAS looks reachable from the internet (${why:-see the report}). See /opt/barnacle/barnacle.sh exposure report."
+fi
+[ "$(cat "$X/router_upnp" 2>/dev/null)" = on ] && ! ign router-upnp && add router-upnp "UPnP is on in the router; any device on the LAN can open ports to the internet. QNAP recommends turning it off."
 fails=$(cat $ST/loginfail.24h 2>/dev/null || echo 0)
 week=$(date -d "@$(( $(now) - 604800 ))" '+%F,%T')
 top=$(conn_log_tool -q -v -s 1 -l 0 -o 50000 2>/dev/null | awk -F, -v a="$week" 'NR>2 && $10==9 && ($3 "," $4) >= a {ip[$6]++; t++} END{for (k in ip) if (ip[k] >= 5) printf "%s x%d, ", k, ip[k]; print "|" t+0}')

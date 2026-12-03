@@ -5,12 +5,14 @@
 #   export.cgi?what=posture&format=txt|csv      latest QTS settings check-up
 #   export.cgi?what=status&format=txt|csv       current status values
 #   export.cgi?what=integrity&format=txt|csv    latest integrity check report
+#   export.cgi?what=exposure&format=txt|csv     latest internet exposure check
+#   export.cgi?what=components&format=txt|csv   versions of QTS's own components
 . "$(dirname "$0")/common.sh"
 if ! qts_admin "$(cookie NAS_SID)"; then
     printf 'Status: 403 Forbidden\r\nContent-Type: text/plain\r\n'; security_headers; printf '\r\nforbidden\n'; exit 0
 fi
 what=$(param what "${QUERY_STRING:-}"); fmt=$(param format "${QUERY_STRING:-}")
-case $what in advisories|events|posture|status|integrity) ;; *) what=status;; esac
+case $what in advisories|events|posture|status|integrity|exposure|components) ;; *) what=status;; esac
 case $fmt in csv|txt) ;; *) fmt=txt;; esac
 host=$(hostname | tr -cd 'A-Za-z0-9_-')
 name="barnacle-$host-$what-$(date +%Y%m%d-%H%M).$fmt"
@@ -28,12 +30,12 @@ advisories)
     if [ $fmt = csv ]; then
         row published source id severity summary link
         [ -s "$A" ] && sort -r "$A" | while IFS='|' read -r d src id sev sum; do
-            case $id in CVE-*) u="https://nvd.nist.gov/vuln/detail/$id";; VU#*) u="https://kb.cert.org/vuls/id/${id#VU#}/";; *) u="";; esac
+            case $id in CVE-*) u="https://nvd.nist.gov/vuln/detail/$id";; VU#*) u="https://kb.cert.org/vuls/id/${id#VU#}/";; QSA-*) u="https://www.qnap.com/en/security-advisory/$id";; *) u="";; esac
             row "$d" "$src" "$id" "$sev" "$sum" "$u"
         done
     else
         echo "QNAP security advisories that mention QTS or an installed app on $host ($(date '+%F %T'))"
-        echo "Sources: CISA KEV, NVD (CVEs published by QNAP), CERT/CC. Matching is by name: check each item."
+        echo "Sources: CISA KEV, NVD (QNAP CVEs and CVEs matching QTS's component versions), CERT/CC, QNAP advisory feed. Check each item."
         echo
         $R/advisories.sh list
     fi;;
@@ -66,6 +68,20 @@ integrity)
         sed -n '/== State differences/,/== File changes/p' "$i" | grep -E '^[-+]([^-+]|$)' | while IFS= read -r l; do row state "$l"; done
         grep -E '^[fdl][^:]*: /' "$i" | sed 's|^[^:]*: ||' | while IFS= read -r l; do row file "$l"; done
     else cat "$i"; fi;;
+exposure)
+    X=$QPKG_ROOT/run/exposure
+    if [ ! -f "$X/report" ]; then echo "The internet exposure check has not run yet."
+    elif [ $fmt = csv ]; then
+        row id finding
+        sed -n 's/^- \[\([a-z0-9-]*\)\] \(.*\)$/\1|\2/p' "$X/report" | while IFS='|' read -r id f; do row "$id" "$f"; done
+    else cat "$X/report"; fi;;
+components)
+    C=$QPKG_ROOT/run/advisories/components
+    if [ ! -s "$C" ]; then echo "QTS's components have not been checked yet (advisories check, daily)."
+    elif [ $fmt = csv ]; then
+        row component version cpe end_of_life
+        while IFS='|' read -r a b c d; do row "$a" "$b" "$c" "$( [ "$d" = 1 ] && echo yes || echo no)"; done < "$C"
+    else echo "QTS's own components on $host ($(date '+%F %T'))"; echo; $R/advisories.sh components; fi;;
 status)
     if [ $fmt = csv ]; then
         row key value
