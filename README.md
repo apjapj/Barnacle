@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.png" alt="Barnacle" width="100%"></p>
+
 # Barnacle
 
 **Unofficial ClamAV-based antivirus, ransomware early warning and integrity watchdog for older
