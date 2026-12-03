@@ -170,6 +170,14 @@ clock_check(){ # compare the clock with the Date header of a well-known HTTPS se
     return 0
 }
 
+# vernewer A B: true when version A is higher than B (numeric parts; BusyBox sort has no -V)
+vernewer(){
+    awk -v a="$1" -v b="$2" 'BEGIN{ n=split(a,x,"."); m=split(b,y,"."); k=(n>m?n:m)
+        for (i=1;i<=k;i++) { p=x[i]+0; q=y[i]+0; if (p>q) exit 0; if (p<q) exit 1 } exit 1 }'
+}
+# highest version in a list (one per line)
+vermax(){ v=""; while IFS= read -r x; do [ -z "$v" ] || vernewer "$x" "$v" && v=$x; done; echo "$v"; }
+
 update_check(){ # once a day
     [ "${UPDATE_CHECK:-yes}" = yes ] || return 0
     [ $(( $(now) - $(stat -c %Y "$ST/update.checked" 2>/dev/null || echo 0) )) -lt 86400 ] && return 0
@@ -183,11 +191,11 @@ update_check(){ # once a day
         latest=$($R/bin/curl -sS -o /dev/null -m 30 --proto =https -w '%{redirect_url}' "$u" 2>/dev/null | sed -n 's|.*/releases/tag/v\{0,1\}\([0-9.]*\)$|\1|p')
     else
         what=ClamAV; cur=$(cat $QPKG_ROOT/VERSION)
-        latest=$($R/bin/curl -fsSL -m 30 --proto =https --proto-redir =https -A Mozilla/5.0 https://www.clamav.net/downloads 2>/dev/null | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | sort -uV | tail -1)
+        latest=$($R/bin/curl -fsSL -m 30 --proto =https --proto-redir =https -A Mozilla/5.0 https://www.clamav.net/downloads 2>/dev/null | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | vermax)
     fi
     # a version number only: the value ends up in HTML, JSON and alerts
     case $latest in ''|*[!0-9.]*) return 0;; esac
-    if [ "$latest" != "$cur" ] && [ "$(printf '%s\n%s\n' "$cur" "$latest" | sort -V | tail -1)" = "$latest" ]; then
+    if vernewer "$latest" "$cur"; then
         if [ "$(cat $ST/update.available 2>/dev/null)" != "$what $latest" ]; then
             echo "$what $latest" > "$ST/update.available"
             alert update-available "$what $latest is available (installed: $cur). Install the new package from the releases page, or rebuild with make-qpkg.sh."

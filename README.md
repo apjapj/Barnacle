@@ -12,6 +12,7 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
 
 > Barnacle is an independent project. It is not affiliated with or endorsed by Cisco (ClamAV)
 > or QNAP. ClamAV is a registered trademark of Cisco Systems, Inc. See [THIRD_PARTY.md](THIRD_PARTY.md).
+> It comes with no warranty: see the [Disclaimer](#disclaimer) and keep backups.
 
 ## Features
 
@@ -313,6 +314,23 @@ and the mail milter.
   `notify.sh`, `lib.sh`, `web/` (status page, metrics, JSON), `defaults/` (config templates)
 - `make-qpkg.sh` – build, package, and fetch the `.qpkg`
 - `docs/integrations.md` – alerting and monitoring setup with curl examples
+
+## Disclaimer
+
+Barnacle is provided **as is, without any warranty**, under the terms of the GPL-2.0 licence
+(see sections 11 and 12 of [LICENSE](LICENSE)). The authors and contributors are **not liable
+for any damage or loss** arising from its use, including data loss, downtime, missed detections,
+false positives, files moved to quarantine, or file sharing being stopped by the ransomware
+protection.
+
+In plain words:
+- No antivirus or monitoring tool catches everything. Barnacle adds protection to an old NAS;
+  it does not make an unpatched NAS safe to expose to the internet.
+- **Keep independent backups** (ideally offline or off-site) and test restoring them.
+- Try new versions and settings on data you can afford to lose first, especially
+  `SCAN_ACTION="move"` and `CANARY_ACTION="stop-sharing"`.
+- Barnacle runs as root on your NAS. Install it only if you are comfortable with that, and only
+  from this repository's releases (check `SHA256SUMS`).
 
 ## Thank you, ClamAV team
 
