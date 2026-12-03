@@ -4,17 +4,37 @@
 #   canary.sh check      verify canaries, look for ransom notes/extensions, SMB rename/delete bursts
 #   canary.sh remove     delete the canary files
 #   canary.sh resume     restart file sharing after CANARY_ACTION=stop-sharing fired
+#   canary.sh rearm      after a false alarm: fresh canaries, forget the alarm
 #   canary.sh status
+#
+# Three independent kinds of evidence are collected:
+#   canary  - a canary file was changed, deleted, renamed or replaced by a link
+#   names   - a new file with a ransom-note name or a ransomware extension appeared
+#   burst   - one client deleted/renamed many files in 5 minutes (QTS connection log)
+# Any of them raises a critical alert. File sharing is only stopped (CANARY_ACTION=stop-sharing)
+# when at least two different kinds are seen, so one user deleting a canary or creating a file
+# called "x.encrypted" cannot switch off sharing for everyone.
 R=/opt/barnacle
 . $R/lib.sh
-C=$QPKG_ROOT/canary; mkdir -p "$C"
+C=$QPKG_ROOT/canary; mkdir -p "$C"; chmod 700 "$C"
 MAN=$C/manifest
 SHARES=${CANARY_SHARES:-$SCAN_PATHS}
-NAMES="!000-canary-do-not-touch.docx zzz-canary-do-not-touch.xlsx"
+# per-install random part, so ransomware cannot skip canaries by a fixed, published name
+[ -s "$C/tag" ] || (umask 077; head -c 32 /dev/urandom | sha256sum | cut -c1-6 > "$C/tag")
+TAG=$(tr -cd 'a-f0-9' < "$C/tag" | cut -c1-6)
+NAMES="!000-canary-do-not-touch-$TAG.docx zzz-canary-do-not-touch-$TAG.xlsx"
 # ransom notes and encrypted-file extensions of NAS ransomware families (DeadBolt, Qlocker,
 # eCh0raix/QNAPCrypt, AgeLocker, Checkmate) plus common generic ones
 NOTE_GLOBS='*README_FOR_DECRYPT* !!!_READ_ME* *DECRYPT_INSTRUCTION* *HOW_TO_DECRYPT* *HOW_TO_RECOVER* *RECOVER-FILES* *_readme_.txt !_!_READ_ME*'
 EXT_GLOBS='*.deadbolt *.encrypt *.encrypted *.locked *.crypt *.crypted *.age *.checkmate *.qlocker *.cryptolocker'
+REPEAT_MIN=${CANARY_REALERT_MINUTES:-30}
+
+remove_canaries(){
+    while read -r h f; do
+        case $f in /share/*) [ -L "$f" ] || [ -f "$f" ] && rm -f -- "$f";; esac
+    done < "$MAN" 2>/dev/null
+    rm -f "$MAN"
+}
 
 deploy(){
     : > "$MAN.new"
@@ -38,8 +58,23 @@ deploy(){
         done
     done
     mv "$MAN.new" "$MAN"
-    touch "$C/find.marker"
+    find_names > "$C/known-names"      # what already exists is the baseline for "new" names
     echo "canaries: $(wc -l < "$MAN") files in $(echo $SHARES | wc -w) shares"
+}
+
+# All files in the shares whose names look like ransom notes or encrypted files (sorted).
+# QTS's own folders are skipped only at the share root; a sub-folder named "@Recycle" is searched.
+find_names(){
+    NICE=""; command -v nice >/dev/null 2>&1 && NICE="nice -n 15"
+    set -f; expr=""
+    for g in $NOTE_GLOBS $EXT_GLOBS; do expr="${expr:+$expr -o }-name $g"; done
+    for s in $SHARES; do
+        d=$(readlink -f "$s") || continue
+        # shellcheck disable=SC2086
+        $NICE find "$d" \( -path "$d/@Recycle" -o -path "$d/.@__thumb" -o -path "$d/@Recently-Snapshot" \) -prune -o \
+            -type f \( $expr \) -print 2>/dev/null | head -5000
+    done | sed 's/[[:cntrl:]]/?/g' | sort -u
+    set +f
 }
 
 stop_sharing(){
@@ -47,45 +82,53 @@ stop_sharing(){
     touch "$C/sharing-stopped"
 }
 
-trip(){ # $1 = summary
-    first=no; [ -f "$C/tripped" ] || first=yes
-    echo "$(date '+%F %T') $1" >> "$C/tripped"
+trip(){ # $1 = summary, $2 = number of different kinds of evidence (last 30 minutes)
+    echo "$(date '+%F %T') [$2 kind(s)] $1" >> "$C/tripped"
     act=""
     if [ "${CANARY_ACTION:-alert}" = stop-sharing ] && [ ! -f "$C/sharing-stopped" ]; then
-        stop_sharing; act=" File sharing (SMB/AFP/NFS/FTP) has been STOPPED; resume with: /opt/barnacle/barnacle.sh canary resume"
+        if [ "$2" -ge 2 ]; then
+            stop_sharing; act=" File sharing (SMB/AFP/NFS/FTP) has been STOPPED; resume with: /opt/barnacle/barnacle.sh canary resume"
+        else
+            act=" (Only one kind of evidence: file sharing left running; it is stopped when a second kind appears.)"
+        fi
     fi
+    # rate limit: the same alarm again only after REPEAT_MIN minutes; anything new alerts at once
+    key=$(printf '%s %s' "$1" "$act" | md5sum | cut -c1-16)
+    last=$(cat "$C/last-alert" 2>/dev/null)
+    if [ "${last%% *}" = "$key" ] && [ $(( $(now) - ${last##* } )) -lt $(( REPEAT_MIN * 60 )) ]; then
+        return 0
+    fi
+    echo "$key $(now)" > "$C/last-alert"
     alert canary "POSSIBLE RANSOMWARE: $1.$act"
 }
 
 check(){
-    [ -s "$MAN" ] || deploy >/dev/null
+    # canary names without the per-install tag (pre-0.1.4): replace them quietly
+    if [ ! -s "$MAN" ] || ! grep -q -- "-$TAG\." "$MAN" || ! head -1 "$MAN" | grep -qE '^[0-9a-f]{64} /'; then
+        remove_canaries; deploy >/dev/null; return 0
+    fi
     problems=""
-    # pre-0.1.3 manifests were "<path> <hash>"; rebuild them quietly
-    head -1 "$MAN" | grep -qE '^[0-9a-f]{64} /' || deploy >/dev/null
+    evidence(){ echo "$1 $(now)" >> "$C/evidence"; }
+    c=""
     while read -r h f; do
-        if [ -L "$f" ]; then problems="$problems; replaced by a link: $f"
-        elif [ ! -f "$f" ]; then problems="$problems; deleted or renamed: $f"
-        elif [ "$(sha256sum "$f" | cut -d' ' -f1)" != "$h" ]; then problems="$problems; modified: $f"
+        if [ -L "$f" ]; then c="$c; replaced by a link: $f"
+        elif [ ! -f "$f" ]; then c="$c; deleted or renamed: $f"
+        elif [ "$(sha256sum "$f" | cut -d' ' -f1)" != "$h" ]; then c="$c; modified: $f"
         fi
     done < "$MAN"
-    # ransom notes / encrypted extensions created since the last find (every 10 min, all shares)
-    if [ "${RANSOM_FIND:-yes}" = yes ] && [ $(( $(now) - $(stat -c %Y "$C/find.marker" 2>/dev/null || echo 0) )) -ge 540 ]; then
-        NICE=""; command -v nice >/dev/null 2>&1 && NICE="nice -n 15"
-        set -f; expr=""
-        for g in $NOTE_GLOBS $EXT_GLOBS; do expr="${expr:+$expr -o }-name $g"; done
-        set +f
-        hits=""
-        for s in $SHARES; do
-            d=$(readlink -f "$s") || continue
-            # shellcheck disable=SC2086
-            # skip QTS's own folders only at the share root (a sub-folder named "@Recycle" is still searched)
-            h=$(set -f; $NICE find "$d" \( -path "$d/@Recycle" -o -path "$d/.@__thumb" -o -path "$d/@Recently-Snapshot" \) -prune -o \
-                -type f -newer "$C/find.marker" \( $expr \) -print 2>/dev/null | head -20)
-            [ -n "$h" ] && hits="$hits $(echo "$h" | head -5 | tr '\n' ' ')"
-        done
-        touch "$C/find.marker"
-        n=$(echo "$hits" | wc -w)
-        [ "$n" -gt 0 ] && problems="$problems; ransom note or encrypted-file names appeared:$hits"
+    [ -n "$c" ] && { problems="$problems$c"; evidence canary; }
+    # new ransom-note or encrypted-file names (every 10 minutes; compares with what was there
+    # before, so a note with a faked old date is still noticed)
+    if [ "${RANSOM_FIND:-yes}" = yes ] && [ $(( $(now) - $(stat -c %Y "$C/known-names" 2>/dev/null || echo 0) )) -ge 540 ]; then
+        find_names > "$C/names.now"
+        # (BusyBox grep -v -f <empty file> prints nothing, so handle "nothing known yet" apart)
+        if [ -s "$C/known-names" ]; then new=$(grep -vxF -f "$C/known-names" "$C/names.now")
+        else new=$(cat "$C/names.now"); fi
+        mv "$C/names.now" "$C/known-names"
+        if [ -n "$new" ]; then
+            problems="$problems; $(echo "$new" | wc -l) new ransom-note or encrypted-file name(s): $(echo "$new" | head -5 | tr '\n' ' ')"
+            evidence names
+        fi
     fi
     # SMB/AFP/FTP delete+rename burst per client IP in the last 5 minutes (QTS connection log)
     th=${CONNLOG_BURST_THRESHOLD:-300}
@@ -94,9 +137,13 @@ check(){
         burst=$(conn_log_tool -q -v -s 1 -l 0 -o 5000 2>/dev/null | awk -F, -v c="$cut" -v th="$th" '
             NR>2 && ($3 "," $4) >= c && ($10==1 || $10==8) {n[$6 " (" $5 ")"]++}
             END{for (k in n) if (n[k] >= th) printf "%s: %d deletes/renames in 5 min; ", k, n[k]}')
-        [ -n "$burst" ] && problems="$problems; $burst"
+        [ -n "$burst" ] && { problems="$problems; $burst"; evidence burst; }
     fi
-    if [ -n "$problems" ]; then trip "${problems#; }"; heartbeat canary fail "$problems"; return 1; fi
+    # different kinds seen within the last 30 minutes count together (they may show up in
+    # separate runs, e.g. a canary at 10:00 and ransom notes at 10:04)
+    kinds=$(awk -v t=$(( $(now) - 1800 )) '$2 >= t {k[$1]=1} END{n=0; for (x in k) n++; print n}' "$C/evidence" 2>/dev/null)
+    [ -f "$C/evidence" ] && awk -v t=$(( $(now) - 1800 )) '$2 >= t' "$C/evidence" > "$C/evidence.new" && mv "$C/evidence.new" "$C/evidence"
+    if [ -n "$problems" ]; then trip "${problems#; }" "${kinds:-1}"; heartbeat canary fail "ransomware indicators"; return 1; fi
     heartbeat canary ok
     return 0
 }
@@ -104,10 +151,11 @@ check(){
 case "$1" in
     deploy) deploy;;
     check) check;;
-    remove) while read -r h f; do case $f in /share/*) rm -f -- "$f";; esac; done < "$MAN" 2>/dev/null; rm -f "$MAN"; echo removed;;
+    remove) remove_canaries; echo removed;;
     resume) for s in smb.sh atalk.sh nfs ftp.sh; do [ -x /etc/init.d/$s ] && /etc/init.d/$s start >/dev/null 2>&1; done
-            rm -f "$C/sharing-stopped"; mv "$C/tripped" "$C/tripped.$(date +%Y%m%d%H%M%S)" 2>/dev/null; deploy; alert service "file sharing resumed, canaries re-armed";;
-    rearm) mv "$C/tripped" "$C/tripped.$(date +%Y%m%d%H%M%S)" 2>/dev/null; rm -f "$MAN"; deploy;;
+            rm -f "$C/sharing-stopped" "$C/last-alert" "$C/evidence"; mv "$C/tripped" "$C/tripped.$(date +%Y%m%d%H%M%S)" 2>/dev/null
+            remove_canaries; deploy; alert service "file sharing resumed, canaries re-armed";;
+    rearm) mv "$C/tripped" "$C/tripped.$(date +%Y%m%d%H%M%S)" 2>/dev/null; rm -f "$C/last-alert" "$C/evidence"; remove_canaries; deploy;;
     status) [ -f "$C/tripped" ] && { echo "TRIPPED:"; tail -5 "$C/tripped"; } || echo "armed"; [ -s "$MAN" ] && wc -l < "$MAN" | sed 's/$/ canary files/';;
     *) echo "Usage: $0 {deploy|check|remove|resume|rearm|status}"; exit 1;;
 esac

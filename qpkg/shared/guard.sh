@@ -71,6 +71,60 @@ process_check(){ # live checks, reported as errors
     printf "%b" "$out" | sed '/^$/d'
 }
 
+# --- Barnacle's own files --------------------------------------------------------------
+# AIDE skips Barnacle's folder (its databases and logs change all the time), but its scripts,
+# web pages, binaries and settings run as root, so they get a fingerprint list of their own.
+self_files(){
+    for f in "$QPKG_ROOT"/*.sh "$QPKG_ROOT"/VERSION "$QPKG_ROOT"/BARNACLE_VERSION "$QPKG_ROOT"/bin/_wrapper \
+             "$QPKG_ROOT"/libexec/* "$QPKG_ROOT"/lib/* "$QPKG_ROOT"/web/* "$QPKG_ROOT"/defaults/* "$QPKG_ROOT"/etc/*.conf; do
+        [ -f "$f" ] && [ ! -L "$f" ] && echo "$f"
+    done
+}
+self_snapshot(){
+    self_files | while IFS= read -r f; do echo "$(sha256sum "$f" | cut -d' ' -f1) ${f#$QPKG_ROOT/}"; done
+    # the web link and the command links must point into Barnacle
+    echo "link web $(readlink /home/httpd/cgi-bin/qpkg/Barnacle 2>/dev/null)"
+    echo "link opt $(readlink /opt/barnacle 2>/dev/null)"
+}
+self_accept(){
+    self_snapshot > "$I/self.sha256.new" && mv "$I/self.sha256.new" "$I/self.sha256"
+    rm -f "$I/self.alerted"
+    cat "$QPKG_ROOT/BARNACLE_VERSION" > "$I/self.version" 2>/dev/null
+}
+self_check(){
+    if [ ! -s "$I/self.sha256" ]; then
+        self_accept
+        [ -f "$I/initialized" ] && alert integrity "Barnacle's own fingerprint list was missing and has been recreated; changes made before now cannot be detected"
+        return 0
+    fi
+    v=$(cat "$QPKG_ROOT/BARNACLE_VERSION" 2>/dev/null)
+    if [ "$v" != "$(cat "$I/self.version" 2>/dev/null)" ]; then
+        # package upgrade: QTS records the installed version in qpkg.conf; both must agree
+        if [ "$(/sbin/getcfg Barnacle Version -f /etc/config/qpkg.conf)" = "$v" ]; then
+            self_accept; alert integrity-ok "Barnacle updated to $v; its own fingerprint list was renewed"; return 0
+        fi
+        alert integrity "Barnacle's version file says $v but QTS has $(/sbin/getcfg Barnacle Version -f /etc/config/qpkg.conf) installed"
+    fi
+    self_snapshot > "$I/self.now"
+    ch=$(awk 'NR==FNR{a[$2]=$1; next} {b[$2]=$1} END{
+            for (k in a) { if (!(k in b)) print "removed " k; else if (a[k]!=b[k]) print "changed " k }
+            for (k in b) if (!(k in a)) print "added " k }' "$I/self.sha256" "$I/self.now" | sort)
+    rm -f "$I/self.now"
+    if [ -n "$ch" ]; then
+        # same finding again at most once a day (self_check also runs every 15 minutes)
+        k=$(echo "$ch" | md5sum | cut -c1-16); la=$(cat "$I/self.alerted" 2>/dev/null)
+        [ "${la%% *}" = "$k" ] && [ $(( $(date +%s) - ${la##* } )) -lt 86400 ] && return 1
+        echo "$k $(date +%s)" > "$I/self.alerted"
+        # settings in etc/ are expected to change now and then; everything else should not
+        prog=$(echo "$ch" | grep -v ' etc/' | head -10 | tr '\n' ';')
+        conf=$(echo "$ch" | grep ' etc/' | head -10 | tr '\n' ';')
+        [ -n "$prog" ] && alert integrity "Barnacle's own program files changed: $prog Reinstall the package if you did not change them; if expected run: /opt/barnacle/barnacle.sh integrity accept"
+        [ -n "$conf" ] && alert integrity "Barnacle settings changed: $conf If expected run: /opt/barnacle/barnacle.sh integrity accept"
+        return 1
+    fi
+    return 0
+}
+
 accept(){
     render_aide_conf; snapshot
     rm -rf "$BL" && mkdir -p "$BL" && cp -a "$ST/." "$BL/"
@@ -78,12 +132,19 @@ accept(){
     if [ $rc -ne 0 ] || [ ! -f "$I/aide.db.new.gz" ]; then echo "aide --init failed ($rc)"; alert integrity "baseline could not be created"; exit 1; fi
     mv "$I/aide.db.new.gz" "$I/aide.db.gz"
     date '+%F %T' > "$I/baseline-date"
+    self_accept
+    touch "$I/initialized"
     alert integrity-ok "baseline recorded"
     echo "baseline recorded"
 }
 
 check(){
-    [ -f "$I/aide.db.gz" ] || { accept; exit 0; }
+    if [ ! -f "$I/aide.db.gz" ]; then
+        # first run is normal; a missing database after that may mean someone removed it
+        [ -f "$I/initialized" ] && alert integrity "the integrity baseline was missing and has been recreated; changes made before now cannot be detected"
+        accept; exit 0
+    fi
+    self_check
     render_aide_conf; snapshot
     rep=$R/log/integrity-$(date +%Y%m%d-%H%M%S).log
     {
@@ -114,7 +175,8 @@ check(){
 }
 
 case "$1" in
+    self-check) [ -f "$I/aide.db.gz" ] && self_check;;
     check) check;;
     accept|init) accept;;
-    *) echo "Usage: $0 {check|accept}"; exit 1;;
+    *) echo "Usage: $0 {check|accept|self-check}"; exit 1;;
 esac

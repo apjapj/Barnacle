@@ -184,6 +184,7 @@ run(){
     pid_alive $QPKG_ROOT/run/scan.lock/pid || rm -rf $QPKG_ROOT/run/scan.lock 2>/dev/null
     login_failures
     update_check
+    $R/guard.sh self-check >/dev/null 2>&1   # Barnacle's own files, every 15 minutes
     metrics > "$QPKG_ROOT/run/metrics.prom.tmp" && mv "$QPKG_ROOT/run/metrics.prom.tmp" "$QPKG_ROOT/run/metrics.prom"
     [ -n "${PUSHGATEWAY_URL:-}" ] && $R/bin/curl -sS -m 20 --data-binary @"$QPKG_ROOT/run/metrics.prom" \
         "$PUSHGATEWAY_URL/metrics/job/barnacle/instance/$(hostname)" >/dev/null 2>&1

@@ -49,8 +49,8 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
 4. Edit `/opt/barnacle/etc/barnacle.conf` (what to scan and when) and
    `/opt/barnacle/etc/notify.conf` (where alerts go), then `/opt/barnacle/barnacle.sh restart`.
 
-**Canary files**: Barnacle places two files named `!000-canary-do-not-touch.docx` and
-`zzz-canary-do-not-touch.xlsx` in each scanned share. Leave them alone; touching them raises a
+**Canary files**: Barnacle places two files named `!000-canary-do-not-touch-<id>.docx` and
+`zzz-canary-do-not-touch-<id>.xlsx` in each scanned share (`<id>` is random per install). Leave them alone; touching them raises a
 ransomware alarm. Remove them with `/opt/barnacle/barnacle.sh canary remove`, or set
 `RANSOM_SCHEDULE=""` to turn the feature off.
 
@@ -216,6 +216,34 @@ email or push for only those.
 /opt/barnacle/barnacle.sh quarantine list   # release <id> | delete <id>
 clamdscan --fdpass /some/file
 ```
+
+## Security notes
+
+Barnacle was reviewed by an independent code audit; the findings were fixed in 0.1.3 and 0.1.4.
+Some limits come from QTS itself and are worth knowing:
+
+- **Everything runs as root.** On QTS the `admin` account is uid 0, so `clamd` and all of
+  Barnacle's scripts run with full rights, and ClamAV parses untrusted files (archives, PDFs,
+  Office documents) as root. A bug in a ClamAV parser could therefore give root access. Keep
+  Barnacle updated: each release bundles the current ClamAV, curl and OpenSSL.
+- **Keep `SCAN_ACTION="report"` (the default).** With `move`, ClamAV moves detected files into
+  quarantine by path. Someone who can write to a share could swap a folder for a link between
+  the detection and the move, and get a different file moved. Report-only avoids that.
+- **`CANARY_ACTION="stop-sharing"`** stops SMB, AFP, NFS and FTP only when two different kinds
+  of ransomware evidence appear within 30 minutes (canary changed, ransom-note names, a
+  delete/rename burst from one client). One kind alone raises the alert but leaves sharing on.
+- **Status data is protected.** The status page needs a QTS administrator login; `metrics.cgi`
+  and `status.cgi` need the `METRICS_TOKEN` generated at install (or an administrator login).
+  QTS's web server does not pass the `Authorization` header to apps, so the token goes in the
+  URL: use HTTPS.
+- **Barnacle watches itself.** Its own scripts, binaries, web pages and settings are fingerprinted
+  and checked every 15 minutes, in addition to the AIDE checks of the system.
+- **Third-party allow-lists are off.** Signature allow-lists (`.ign2`, `.fp`) can silence any
+  detection, so extra-signature allow-lists are only loaded with `EXTRA_SIGS_ALLOW_WHITELISTS=yes`.
+- **VirusTotal** (optional) receives only SHA-256 hashes of detected files, never the files.
+
+Report security problems privately via GitHub's "Report a vulnerability" (Security tab) rather
+than in a public issue.
 
 ## Choosing what to scan
 
