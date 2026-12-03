@@ -5,6 +5,7 @@
 #   export.cgi?what=posture&format=txt|csv      latest QTS settings check-up
 #   export.cgi?what=status&format=txt|csv       current status values
 #   export.cgi?what=integrity&format=txt|csv    latest integrity check report
+#   export.cgi?what=disks&format=txt|csv        disk health (SMART) and RAID state
 #   export.cgi?what=exposure&format=txt|csv     latest internet exposure check
 #   export.cgi?what=components&format=txt|csv   versions of QTS's own components
 . "$(dirname "$0")/common.sh"
@@ -12,7 +13,7 @@ if ! qts_admin "$(cookie NAS_SID)"; then
     printf 'Status: 403 Forbidden\r\nContent-Type: text/plain\r\n'; security_headers; printf '\r\nforbidden\n'; exit 0
 fi
 what=$(param what "${QUERY_STRING:-}"); fmt=$(param format "${QUERY_STRING:-}")
-case $what in advisories|events|posture|status|integrity|exposure|components) ;; *) what=status;; esac
+case $what in advisories|events|posture|status|integrity|exposure|components|disks) ;; *) what=status;; esac
 case $fmt in csv|txt) ;; *) fmt=txt;; esac
 host=$(hostname | tr -cd 'A-Za-z0-9_-')
 name="barnacle-$host-$what-$(date +%Y%m%d-%H%M).$fmt"
@@ -68,6 +69,11 @@ integrity)
         sed -n '/== State differences/,/== File changes/p' "$i" | grep -E '^[-+]([^-+]|$)' | while IFS= read -r l; do row state "$l"; done
         grep -E '^[fdl][^:]*: /' "$i" | sed 's|^[^:]*: ||' | while IFS= read -r l; do row file "$l"; done
     else cat "$i"; fi;;
+disks)
+    if [ $fmt = csv ]; then
+        row disk model health temperature_c power_on_hours reallocated pending offline crc last_self_test state
+        $R/diskhealth.sh summary 2>/dev/null | while IFS='|' read -r a b c d e f g h i j k; do row "$a" "$b" "$c" "$d" "$e" "$f" "$g" "$h" "$i" "$j" "$k"; done
+    else echo "Disk health on $host ($(date '+%F %T'))"; echo; $R/diskhealth.sh status; fi;;
 exposure)
     X=$QPKG_ROOT/run/exposure
     if [ ! -f "$X/report" ]; then echo "The internet exposure check has not run yet."

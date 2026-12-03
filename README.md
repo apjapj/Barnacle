@@ -29,6 +29,9 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
   (via NVD), QNAP's advisory feed and CERT/CC notes, with alerts for items that mention QTS or an
   app installed on the NAS. QTS's own PHP, Apache, OpenSSL, Samba and OpenSSH versions are matched
   against NVD, and end-of-life components are reported.
+- **Disk health**: SMART values of every disk (reallocated, pending and offline sectors, CRC
+  errors, temperature), weekly short and staggered monthly long self-tests, and the RAID state,
+  with alerts when a disk gets worse or an array degrades or rebuilds. Disks in standby are not woken.
 - **Internet exposure check**: connections from the internet, router UPnP port forwards to the NAS,
   router UPnP itself, and (opt-in) Shodan's record of open ports. QNAP's advice is to keep the NAS
   off the internet; this tells you whether it is.
@@ -99,6 +102,7 @@ compiled into ClamAV.
 | `health.sh` (cron, every 15 min) | Self-repair, stale signatures, disk, missed jobs, failed logins, metrics, update check, Home Assistant sensor |
 | `posture.sh` (cron, Monday 07:00) | Security check-up of QTS settings |
 | `exposure.sh` (cron, daily 06:40; sampling every 15 min) | Internet exposure check |
+| `diskhealth.sh` (cron, hourly; self-tests Saturday 03:00 and nightly 01:30) | Disk health: SMART, self-tests, RAID |
 | `notify.sh` | ntfy, Mattermost, e-mail, Home Assistant, webhook; dedupe, quiet hours, daily digest |
 | Status page | App Center → Open, or `/cgi-bin/qpkg/Barnacle/index.cgi` (QTS admin login), plus `metrics.cgi` and `status.cgi` |
 | `/usr/bin/clamscan`, `clamdscan`, `freshclam`, ... | Symlinks to the wrappers, recreated at each start |
@@ -243,6 +247,8 @@ email or push for only those.
 /opt/barnacle/barnacle.sh advisories        # QNAP security advisories relevant to this NAS
 /opt/barnacle/barnacle.sh advisories components   # QTS's PHP, Apache, OpenSSL, Samba, OpenSSH, kernel
 /opt/barnacle/barnacle.sh exposure          # is the NAS reachable from the internet? (report)
+/opt/barnacle/barnacle.sh disks             # disk health table and RAID state
+/opt/barnacle/barnacle.sh disks test short  # start a short self-test on every disk
 clamdscan --fdpass /some/file
 ```
 
@@ -302,6 +308,38 @@ real protection is keeping the NAS off the internet.
 ```sh
 /opt/barnacle/barnacle.sh advisories components   # versions and end-of-life status
 ```
+
+## Disk health
+
+`diskhealth.sh` reads every internal disk with a current `smartctl` (smartmontools 7.5, with its
+drive database) once an hour (`DISK_SCHEDULE`), and `/proc/mdstat` for the RAID arrays. Disks in
+standby are skipped, not woken. The first reading of each disk is its baseline; after that an
+alert is sent only when something changes:
+
+| Change | Alert |
+|---|---|
+| SMART overall health FAILED, an attribute below its threshold, NVMe critical warning | `disk-failing` (error) |
+| Pending or offline-uncorrectable sectors grow; a self-test fails | `disk-failing` (error) |
+| Reallocated sectors or uncorrectable errors grow; new SMART error log entries | `disk-warning` (warning) |
+| Interface CRC errors grow (usually the tray contact, cable or backplane) | `disk-warning` (warning) |
+| Temperature above `DISK_TEMP_MAX` (50 C; NVMe 70 C) | `disk-warning` (warning) |
+| A disk seen before is gone | `disk-warning` (warning) |
+| A RAID array becomes degraded, or a member is marked failed | `raid` (error) |
+| A RAID rebuild, resync or QTS's periodic consistency check starts or finishes | `raid-rebuild` (info) |
+
+Self-tests: a short test on every disk every Saturday at 03:00 (`DISK_SHORT_TEST`), and a long
+test on one disk per night (`DISK_LONG_TEST`), always the one whose last long test is oldest and
+only if older than `DISK_LONG_DAYS` (30). So each disk gets a long test about once a month, never
+two at a time, and none during a RAID rebuild. A long test on a 16 TB disk takes a day or more and
+slows that disk a little meanwhile. Results are read by the next hourly check.
+
+NVMe disks are read (temperature, wear, spare, media errors, critical warning), but their
+self-test log is not parsed yet. An attribute whose WHEN_FAILED says `In_the_past` (for example
+one hot day) is not treated as failing; only `FAILING_NOW` is.
+
+The status page shows a row per disk (health, temperature, age, sector counts, last self-test)
+and the arrays. `smartctl` is also linked to `/usr/bin/smartctl` for your own use; SATA disks on
+QNAP controllers need `-d sat`.
 
 ## Internet exposure
 

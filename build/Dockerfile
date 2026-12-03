@@ -4,7 +4,7 @@
 FROM alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8
 RUN apk add --no-cache build-base cmake ninja rust cargo python3 curl \
       openssl-dev zlib-dev bzip2-dev libxml2-dev pcre2-dev json-c-dev curl-dev ncurses-dev \
-      check-dev file linux-headers \
+      check-dev file linux-headers smartmontools \
       flex bison pcre2-dev libgcrypt-dev libgpg-error-dev acl-dev attr-dev autoconf automake pkgconf
 WORKDIR /work
 # AIDE (file integrity checker) is not packaged for Alpine, so build it here.

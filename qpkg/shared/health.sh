@@ -63,6 +63,17 @@ raw_vars(){
     echo "exposure_findings=$(cat $X/count 2>/dev/null || echo 0)"
     echo "router_upnp=$( [ "$(cat $X/router_upnp 2>/dev/null)" = on ] && echo 1 || echo 0)"
     echo "components_eol=$(awk -F'|' '$4==1' $QPKG_ROOT/run/advisories/components 2>/dev/null | wc -l)"
+    DS=$($R/diskhealth.sh summary 2>/dev/null)
+    echo "disks_total=$(echo "$DS" | grep -c .)"
+    echo "disks_ok=$(echo "$DS" | grep -c '|ok$')"
+    echo "disks_standby=$(echo "$DS" | grep -c '|standby$')"
+    echo "disks_warning=$(echo "$DS" | grep -c '|warning$')"
+    echo "disks_failing=$(echo "$DS" | grep -c '|failing$')"
+    echo "disk_temp_max=$(echo "$DS" | awk -F'|' '$4 ~ /^[0-9]+$/ && $4 > m {m=$4} END{print m+0}')"
+    echo "raid_arrays=$(grep -c . $QPKG_ROOT/run/disks/raid 2>/dev/null || echo 0)"
+    echo "raid_degraded=$(awk -F'|' '$4 < $3' $QPKG_ROOT/run/disks/raid 2>/dev/null | wc -l)"
+    echo "raid_rebuilding=$(awk -F'|' '$6 != "-"' $QPKG_ROOT/run/disks/raid 2>/dev/null | wc -l)"
+    echo "disks_last=$(cat $QPKG_ROOT/run/disks/last 2>/dev/null || echo 0)"
     echo "advisories_critical=$(awk -F'|' -v c="$(date -d "@$(( $(now) - 90*86400 ))" '+%F')" '$1 >= c && ($4=="CRITICAL" || $4=="EXPLOITED")' $QPKG_ROOT/run/advisories/relevant 2>/dev/null | wc -l)"
     echo "advisories_exploited=$(grep -c '|kev|' $QPKG_ROOT/run/advisories/relevant 2>/dev/null || echo 0)"
     echo "events_errors_24h=$(awk -v s="$(date -d "@$(( $(now) - 86400 ))" '+%F %T')" 'substr($0,1,19) > s && /\/(error|critical)\]/' $QPKG_ROOT/log/barnacle.log 2>/dev/null | wc -l)"
@@ -130,6 +141,20 @@ metrics(){ # Prometheus text format
     m exposure_status "$exposure_status" "1 = the NAS looks reachable from the internet, 0 = no sign, -1 = not checked"
     m router_upnp "$router_upnp" "1 = the router has UPnP turned on"
     m components_eol "$components_eol" "QTS components whose upstream support has ended"
+    m disks_total "$disks_total" "Internal disks seen"
+    m disks_warning "$disks_warning" "Disks with reallocated sectors, CRC or uncorrectable errors, or too hot"
+    m disks_failing "$disks_failing" "Disks failing (SMART health, pending/offline sectors, failed self-test)"
+    m raid_degraded "$raid_degraded" "Degraded RAID arrays"
+    m raid_rebuilding "$raid_rebuilding" "RAID arrays rebuilding or checking"
+    $R/diskhealth.sh summary 2>/dev/null | while IFS='|' read -r d mo he te ho re pe of cr tt st; do
+        case $st in standby|nosmart) continue;; esac
+        mo=$(echo "$mo" | tr -cd 'A-Za-z0-9._ -')
+        for kv in "temperature_celsius:$te" "power_on_hours:$ho" "reallocated_sectors:$re" "pending_sectors:$pe" "offline_uncorrectable:$of" "crc_errors:$cr"; do
+            v=${kv#*:}; case $v in ''|*[!0-9]*) continue;; esac
+            echo "barnacle_disk_${kv%%:*}{host=\"$h\",disk=\"$d\",model=\"$mo\"} $v"
+        done
+        echo "barnacle_disk_ok{host=\"$h\",disk=\"$d\",model=\"$mo\"} $( [ "$st" = ok ] && echo 1 || echo 0)"
+    done
 }
 
 ha_state(){ # sensor.<entity> in Home Assistant via REST (attributes carry the details)
@@ -141,8 +166,9 @@ ha_state(){ # sensor.<entity> in Home Assistant via REST (attributes carry the d
     [ "$db_age_seconds" -gt 259200 ] && status=degraded
     [ "$integrity_changes" -gt 0 ] || [ "$integrity_state_changes" -gt 0 ] && status=changed
     [ "$events_errors_24h" -gt 0 ] && status=alert
+    { [ "$disks_failing" -gt 0 ] || [ "$raid_degraded" -gt 0 ]; } && status=disk
     [ "$canary_tripped" = 1 ] && status=ransomware
-    body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"internet_exposed\":$exposure_status,\"advisories_critical\":$advisories_critical,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
+    body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"internet_exposed\":$exposure_status,\"disks_failing\":$disks_failing,\"disks_warning\":$disks_warning,\"raid_degraded\":$raid_degraded,\"disk_temp_max\":$disk_temp_max,\"advisories_critical\":$advisories_critical,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
     curl_cfg url "$HA_URL/api/states/sensor.barnacle_$h" header "Authorization: Bearer $HA_TOKEN" \
         | $R/bin/curl -K - -sS -m 20 -o /dev/null -H 'Content-Type: application/json' --data-raw "$body" 2>>$QPKG_ROOT/log/barnacle.log
 }
@@ -323,6 +349,7 @@ summary(){
     echo "Status: clamd $( [ "$clamd_up" = 1 ] && echo running || echo DOWN), signatures $db_daily_version ($(( db_age_seconds / 3600 )) h old)"
     [ "${scan_weekly_last:-0}" -gt 0 ] && echo "Last weekly scan: $(date -d @$scan_weekly_last '+%F %T') (${scan_weekly_infected:-0} infected)" || echo "Last weekly scan: not run yet"
     echo "Integrity: $integrity_changes file / $integrity_state_changes state changes. Canaries: $canary_files files, tripped=$canary_tripped"
+    echo "Disks: $disks_total, $disks_failing failing, $disks_warning warning, hottest ${disk_temp_max} C. RAID: $raid_arrays arrays, $raid_degraded degraded, $raid_rebuilding rebuilding"
     echo "Internet exposure: $(case $exposure_status in (1) echo EXPOSED;; (0) echo "no sign";; (*) echo "not checked yet";; esac). Critical advisories (90 days): $advisories_critical"
     echo "Security check-up findings: $( [ "$posture_findings" -ge 0 ] && echo $posture_findings || echo 'not run yet'). Failed logins (24 h): $login_failures_24h"
     [ -n "$update_available" ] && echo "Update available: $update_available"

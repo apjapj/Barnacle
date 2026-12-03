@@ -12,6 +12,7 @@ licence texts are installed with the package in `share/licenses/` and generated 
 |---|---|---|
 | [ClamAV](https://www.clamav.net/) (clamd, clamscan, freshclam, libclamav, ...) | GPL-2.0-only; some parts under their own licences (listed in ClamAV's `COPYING` folder, including the unRAR licence for RAR extraction) | `https://www.clamav.net/downloads/production/clamav-<version>.tar.gz` |
 | [AIDE](https://aide.github.io/) | GPL-2.0-or-later | `https://github.com/aide/aide/releases` |
+| [smartmontools](https://www.smartmontools.org/) (`smartctl`, drive database) | GPL-2.0-or-later | Alpine package; source `https://github.com/smartmontools/smartmontools/releases` |
 | [musl libc](https://musl.libc.org/) (loader) | MIT | Alpine Linux |
 | [curl / libcurl](https://curl.se/) | curl (MIT-style) | Alpine Linux |
 | [OpenSSL 3](https://www.openssl.org/) | Apache-2.0 | Alpine Linux |
@@ -26,7 +27,7 @@ Alpine Linux package sources: <https://gitlab.alpinelinux.org/alpine/aports>.
 
 **Source code.** Everything needed to rebuild a release is in this repository (`build/`,
 `make-qpkg.sh`), and each GitHub release lists the exact ClamAV, AIDE and Alpine versions used.
-The ClamAV and AIDE source tarballs for a release are attached to that release, as the GPL
+The ClamAV, AIDE and smartmontools source tarballs for a release are attached to that release, as the GPL
 requires for binary distribution.
 
 ## Downloaded at run time (not included)

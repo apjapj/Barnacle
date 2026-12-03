@@ -22,6 +22,8 @@ if [ "${REQUEST_METHOD:-GET}" = POST ]; then
         accept)      $R/guard.sh accept >/dev/null 2>&1; msg="Current state recorded as the integrity baseline.";;
         acceptupdate) $R/guard.sh check >/dev/null 2>&1; $R/guard.sh accept >/dev/null 2>&1; msg="Changes from the Barnacle update accepted; the integrity baseline is renewed.";;
         posture)     $R/posture.sh >/dev/null 2>&1; msg="Security check-up done.";;
+        disks)       $R/diskhealth.sh check >/dev/null 2>&1; msg="Disk check done.";;
+        disktest)    $R/diskhealth.sh test short >/dev/null 2>&1; msg="Short self-test started on all disks; results in a few minutes.";;
         exposure)    $R/exposure.sh check >/dev/null 2>&1; $R/posture.sh >/dev/null 2>&1; msg="Internet exposure check done.";;
         rearm)       $R/canary.sh rearm >/dev/null 2>&1; msg="Canaries re-armed.";;
         resume)      $R/canary.sh resume >/dev/null 2>&1; msg="File sharing resumed and canaries re-armed.";;
@@ -100,9 +102,11 @@ $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$upd
 <tr><td>Internet</td><td>$( [ "${net_failing_runs:-0}" -ge 2 ] && badge bad "problem" || badge ok "${net_reachable:-0}/${net_targets:-0} reachable")</td></tr>
 <tr><td>Clock</td><td>$( [ "${clock_offset_seconds#-}" -gt 120 ] && badge warn "${clock_offset_seconds}s off" || echo "${clock_offset_seconds}s off internet time")</td></tr>
 <tr><td>Internet exposure</td><td>$(case $exposure_status in (1) badge bad "reachable from the internet";; (0) badge ok "no sign";; (*) echo "not checked yet";; esac)$( [ "$router_upnp" = 1 ] && echo " $(badge warn "router UPnP on")")</td></tr>
+<tr><td>Disks</td><td>$( if [ "${disks_total:-0}" -eq 0 ]; then echo "not checked yet"; elif [ "$disks_failing" -gt 0 ]; then badge bad "$disks_failing failing"; elif [ "$disks_warning" -gt 0 ]; then badge warn "$disks_warning warning"; else badge ok "$disks_ok healthy"; fi)$( [ "${disks_standby:-0}" -gt 0 ] && echo " <small style='color:var(--mut)'>$disks_standby in standby</small>") <small style='color:var(--mut)'>hottest ${disk_temp_max} C</small></td></tr>
+<tr><td>RAID</td><td>$( if [ "${raid_arrays:-0}" -eq 0 ]; then echo "none found"; elif [ "$raid_degraded" -gt 0 ]; then badge bad "$raid_degraded degraded"; else badge ok "$raid_arrays healthy"; fi)$( [ "${raid_rebuilding:-0}" -gt 0 ] && echo " $(badge warn "$raid_rebuilding rebuilding")")</td></tr>
 <tr><td>QTS components</td><td>$( [ "${components_eol:-0}" -gt 0 ] && badge warn "$components_eol end-of-life" || badge ok current)</td></tr>
 <tr><td>Advisories</td><td>$( [ "${advisories_exploited:-0}" -gt 0 ] && badge bad "$advisories_exploited exploited" )$( [ "${advisories_critical:-0}" -gt "${advisories_exploited:-0}" ] && badge bad "$(( advisories_critical - advisories_exploited )) critical" )$( [ "${advisories_relevant:-0}" -gt 0 ] && badge warn "$advisories_relevant relevant" || badge ok none) <small style='color:var(--mut)'>last 90 days</small></td></tr>
-</table><p>$(btn integrity 'Check system files' '' 'Integrity watchdog: compare system files, crontab, autorun.sh, apps, users and open ports with the baseline (takes a few seconds)') $(btn accept 'Accept changes as normal' '' 'Record the current state as the new baseline, after a firmware or app update or a change you made yourself') $(btn posture 'Check QTS settings' '' 'Security check-up: look for risky QTS settings such as UPnP, SMB 1, Telnet or the default admin account') $(btn exposure 'Check internet exposure' '' 'Look for connections from the internet and router UPnP port forwards to the NAS (takes up to 30 seconds)')</p></div>
+</table><p>$(btn integrity 'Check system files' '' 'Integrity watchdog: compare system files, crontab, autorun.sh, apps, users and open ports with the baseline (takes a few seconds)') $(btn accept 'Accept changes as normal' '' 'Record the current state as the new baseline, after a firmware or app update or a change you made yourself') $(btn posture 'Check QTS settings' '' 'Security check-up: look for risky QTS settings such as UPnP, SMB 1, Telnet or the default admin account') $(btn disks 'Check disks' '' 'Read SMART values of every disk and the RAID state now (disks in standby are not woken)') $(btn disktest 'Disk self-test' '' 'Start a short SMART self-test (about 2 minutes) on every disk') $(btn exposure 'Check internet exposure' '' 'Look for connections from the internet and router UPnP port forwards to the NAS (takes up to 30 seconds)')</p></div>
 </div>
 H
 i=$(ls -1t $QPKG_ROOT/log/integrity-*.log 2>/dev/null | head -1)
@@ -122,6 +126,16 @@ if [ -s "$A" ]; then
     done
     echo "</table><p><small>Check whether each item applies to your model and version. Sources: CISA KEV, NVD (CVEs published by QNAP, and CVEs matching the exact versions of QTS's PHP, Apache, OpenSSL, Samba and OpenSSH), CERT/CC, QNAP's advisory feed. Full list: export below.</small></p></div>"
 fi
+if [ "${disks_total:-0}" -gt 0 ]; then
+    echo "<div class=card style='margin-top:12px'><h2>Disks</h2><table class=list><tr><th>Disk</th><th>Health</th><th>Temp</th><th>Age</th><th>Realloc / pending / offline / CRC</th><th>Last self-test</th></tr>"
+    $R/diskhealth.sh summary 2>/dev/null | while IFS='|' read -r d mo he te ho re pe of cr tt st; do
+        case $st in standby) echo "<tr><td>$(echo "$d" | html)</td><td colspan=5><small>in standby, read later</small></td></tr>"; continue;; nosmart) continue;; esac
+        case $st in ok) b=$(badge ok "${he:-ok}");; warning) b=$(badge warn warning);; *) b=$(badge bad failing);; esac
+        y=""; case $ho in ''|*[!0-9]*) ;; *) y="$(( ho / 8766 )).$(( (ho % 8766) * 10 / 8766 )) y";; esac
+        echo "<tr><td>$(echo "$d" | html)<br><small>$(echo "$mo" | html)</small></td><td>$b</td><td>$(echo "$te" | html) C</td><td>$y</td><td>$(echo "$re / $pe / $of / $cr" | html)</td><td><small>$(echo "$tt" | html)</small></td></tr>"
+    done
+    echo "</table><pre>$(awk -F'|' '{printf "%s %s: %s/%s disks active [%s]%s\n", $1, $2, $4, $3, $5, ($6 != "-" ? "  " $6 : "")}' $QPKG_ROOT/run/disks/raid 2>/dev/null | html)</pre></div>"
+fi
 [ "$exposure_status" = 1 ] && echo "<div class=card style='margin-top:12px'><h2>Internet exposure</h2><pre>$(sed 1,2d $QPKG_ROOT/run/exposure/report | html)</pre></div>"
 p=$(ls -1t $QPKG_ROOT/log/posture-*.log 2>/dev/null | head -1)
 [ -n "$p" ] && [ "$posture_findings" -gt 0 ] && echo "<div class=card style='margin-top:12px'><h2>QTS settings check-up</h2><pre>$(sed 1d "$p" | html)</pre></div>"
@@ -137,6 +151,6 @@ fi
 echo "<div class=card style='margin-top:12px'><h2>Recent events</h2><pre>$(tail -40 $QPKG_ROOT/log/barnacle.log | tac 2>/dev/null | html || tail -40 $QPKG_ROOT/log/barnacle.log | html)</pre>"
 iport=$(ps 2>/dev/null | grep '[_]thttpd_' | grep -o -- '-p [0-9]*' | head -1 | cut -d' ' -f2)
 echo "<p><small>App Center repository URL (App Center &gt; Settings &gt; App Repository): <code>http://127.0.0.1:${iport:-58080}/cgi-bin/qpkg/Barnacle/repo.cgi</code></small></p>"
-echo "<p><small>Export: advisories <a href='export.cgi?what=advisories&amp;format=csv'>CSV</a> / <a href='export.cgi?what=advisories&amp;format=txt'>TXT</a> · events (30 days) <a href='export.cgi?what=events&amp;format=csv'>CSV</a> / <a href='export.cgi?what=events&amp;format=txt'>TXT</a> · QTS settings check-up <a href='export.cgi?what=posture&amp;format=csv'>CSV</a> / <a href='export.cgi?what=posture&amp;format=txt'>TXT</a> · internet exposure <a href='export.cgi?what=exposure&amp;format=txt'>TXT</a> · QTS components <a href='export.cgi?what=components&amp;format=csv'>CSV</a> / <a href='export.cgi?what=components&amp;format=txt'>TXT</a> · status <a href='export.cgi?what=status&amp;format=csv'>CSV</a> / <a href='export.cgi?what=status&amp;format=txt'>TXT</a></small></p>"
+echo "<p><small>Export: advisories <a href='export.cgi?what=advisories&amp;format=csv'>CSV</a> / <a href='export.cgi?what=advisories&amp;format=txt'>TXT</a> · events (30 days) <a href='export.cgi?what=events&amp;format=csv'>CSV</a> / <a href='export.cgi?what=events&amp;format=txt'>TXT</a> · QTS settings check-up <a href='export.cgi?what=posture&amp;format=csv'>CSV</a> / <a href='export.cgi?what=posture&amp;format=txt'>TXT</a> · disks <a href='export.cgi?what=disks&amp;format=csv'>CSV</a> / <a href='export.cgi?what=disks&amp;format=txt'>TXT</a> · internet exposure <a href='export.cgi?what=exposure&amp;format=txt'>TXT</a> · QTS components <a href='export.cgi?what=components&amp;format=csv'>CSV</a> / <a href='export.cgi?what=components&amp;format=txt'>TXT</a> · status <a href='export.cgi?what=status&amp;format=csv'>CSV</a> / <a href='export.cgi?what=status&amp;format=txt'>TXT</a></small></p>"
 echo "<p>$(btn notifytest 'Send test notification' '' 'Send a test message to every notification channel set up in notify.conf') <a style='color:var(--mut)' href='metrics.cgi'>metrics</a> · <a style='color:var(--mut)' href='status.cgi'>status.json</a></p></div>"
 echo "</main></body></html>"

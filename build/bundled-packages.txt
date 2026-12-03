@@ -19,6 +19,7 @@ libxml2-2.13.9-r2
 musl-1.2.5-r13
 nghttp2-libs-1.69.0-r0
 pcre2-10.46-r1
+smartmontools-7.5-r0
 xz-libs-5.8.4-r0
 zlib-1.4-r0
 zstd-libs-1.6.0-r1
