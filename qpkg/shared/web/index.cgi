@@ -124,5 +124,6 @@ fi
 echo "<div class=card style='margin-top:12px'><h2>Recent events</h2><pre>$(tail -40 $QPKG_ROOT/log/barnacle.log | tac 2>/dev/null | html || tail -40 $QPKG_ROOT/log/barnacle.log | html)</pre>"
 iport=$(ps 2>/dev/null | grep '[_]thttpd_' | grep -o -- '-p [0-9]*' | head -1 | cut -d' ' -f2)
 echo "<p><small>App Center repository URL (App Center &gt; Settings &gt; App Repository): <code>http://127.0.0.1:${iport:-58080}/cgi-bin/qpkg/Barnacle/repo.cgi</code></small></p>"
+echo "<p><small>Export: advisories <a href='export.cgi?what=advisories&amp;format=csv'>CSV</a> / <a href='export.cgi?what=advisories&amp;format=txt'>TXT</a> · events (30 days) <a href='export.cgi?what=events&amp;format=csv'>CSV</a> / <a href='export.cgi?what=events&amp;format=txt'>TXT</a> · QTS settings check-up <a href='export.cgi?what=posture&amp;format=csv'>CSV</a> / <a href='export.cgi?what=posture&amp;format=txt'>TXT</a> · status <a href='export.cgi?what=status&amp;format=csv'>CSV</a> / <a href='export.cgi?what=status&amp;format=txt'>TXT</a></small></p>"
 echo "<p>$(btn notifytest 'Send test notification' '' 'Send a test message to every notification channel set up in notify.conf') <a style='color:var(--mut)' href='metrics.cgi'>metrics</a> · <a style='color:var(--mut)' href='status.cgi'>status.json</a></p></div>"
 echo "</main></body></html>"
