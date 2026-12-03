@@ -33,7 +33,10 @@ render_aide_conf(){
 snapshot(){
     # autorun.sh lives on the boot flash; mount it read-only just long enough to copy it
     boot=$(/sbin/hal_app --get_boot_pd port_id=0 2>/dev/null)
-    m=/tmp/barnacle-flash.$$; : > "$ST/autorun.sh"
+    # private mount point (not /tmp, where another user could plant a symlink)
+    m=$QPKG_ROOT/run/flash; : > "$ST/autorun.sh"
+    [ -L "$m" ] && rm -f "$m"
+    umount "$m" 2>/dev/null
     if [ -n "$boot" ] && mkdir -p $m && mount -t ext2 -o ro "${boot}6" $m 2>/dev/null; then
         [ -f $m/autorun.sh ] && cat $m/autorun.sh > "$ST/autorun.sh"
         umount $m

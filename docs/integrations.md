@@ -228,7 +228,7 @@ curl -H "Authorization: Bearer $HA_TOKEN" -H 'Content-Type: application/json' \
 
 ```yaml
 rest:
-  - resource: "https://mynas.example.com:4443/cgi-bin/qpkg/Barnacle/status.cgi?token=YOUR_METRICS_TOKEN"
+  - resource: !secret barnacle_status_url   # https://mynas.example.com:4443/cgi-bin/qpkg/Barnacle/status.cgi?token=<METRICS_TOKEN>
     verify_ssl: false          # QTS self-signed certificate
     scan_interval: 300
     sensor:
@@ -340,10 +340,11 @@ keyword `"canary_tripped":0`.
 ## Prometheus and Grafana
 
 `/cgi-bin/qpkg/Barnacle/metrics.cgi` serves Prometheus text format (refreshed every 15 min by
-the health job). Protect it with `METRICS_TOKEN` in `notify.conf`.
+the health job). It needs the `METRICS_TOKEN` from `notify.conf` (generated at first start;
+`grep METRICS_TOKEN /opt/barnacle/etc/notify.conf` shows it) or a QTS admin session.
 
 ```sh
-curl -s "http://mynas.example.com:8080/cgi-bin/qpkg/Barnacle/metrics.cgi?token=YOUR_METRICS_TOKEN"
+curl -sk "https://mynas.example.com:4443/cgi-bin/qpkg/Barnacle/metrics.cgi?token=$METRICS_TOKEN"
 ```
 
 Scrape config:
@@ -355,7 +356,7 @@ scrape_configs:
     scheme: https
     tls_config: { insecure_skip_verify: true }   # QTS self-signed certificate
     metrics_path: /cgi-bin/qpkg/Barnacle/metrics.cgi
-    params: { token: ["YOUR_METRICS_TOKEN"] }
+    params: { token: ["<METRICS_TOKEN>"] }
     static_configs:
       - targets: ["mynas.example.com:4443"]
 ```
@@ -452,14 +453,15 @@ curl -s -H "x-apikey: $VT_API_KEY" \
 | URL (system port, default 8080 / HTTPS 4443) | Auth | Content |
 |---|---|---|
 | `/cgi-bin/qpkg/Barnacle/index.cgi` | QTS admin session | Status page with actions; also opened by App Center's *Open* |
-| `/cgi-bin/qpkg/Barnacle/status.cgi` | `METRICS_TOKEN` if set | JSON status |
-| `/cgi-bin/qpkg/Barnacle/metrics.cgi` | `METRICS_TOKEN` if set | Prometheus metrics |
+| `/cgi-bin/qpkg/Barnacle/status.cgi` | `METRICS_TOKEN` or QTS admin session | JSON status |
+| `/cgi-bin/qpkg/Barnacle/metrics.cgi` | `METRICS_TOKEN` or QTS admin session | Prometheus metrics |
 
-Token as `?token=...` or header `Authorization: Bearer ...`:
+`METRICS_TOKEN` is generated at first start. Pass it as `?token=...` (the QTS web server does not
+hand the `Authorization` header to apps), and use HTTPS so it is not sent in clear text.
+`METRICS_TOKEN="open"` makes both pages public again.
 
 ```sh
-curl -sk -H "Authorization: Bearer $METRICS_TOKEN" \
-     https://mynas.example.com:4443/cgi-bin/qpkg/Barnacle/status.cgi
+curl -sk "https://mynas.example.com:4443/cgi-bin/qpkg/Barnacle/status.cgi?token=$METRICS_TOKEN"
 ```
 
 Status page actions (scan, update, integrity check/accept, check-up, canary re-arm/resume,

@@ -10,7 +10,7 @@ ST=$QPKG_ROOT/run/health; mkdir -p "$ST"
 age_days(){ [ -e "$1" ] && echo $(( ( $(now) - $(stat -c %Y "$1") ) / 86400 )) || echo -1; }
 newest(){ ls -1t $1 2>/dev/null | head -1; }
 
-vars(){
+raw_vars(){
     v=$(cat $QPKG_ROOT/VERSION 2>/dev/null)
     echo "version=$v"
     echo "barnacle_version=$(cat $QPKG_ROOT/BARNACLE_VERSION 2>/dev/null)"
@@ -28,8 +28,9 @@ vars(){
         if [ -n "$f" ]; then
             echo "scan_${t}_last=$(stat -c %Y "$f")"
             echo "scan_${t}_infected=$(grep -c ' FOUND$' "$f")"
-            echo "scan_${t}_files=$(awk -F': ' '/^Scanned files/{print $2}' "$f")"
-            s=$(awk -F': ' '/^Time/{print $2}' "$f" | awk '{print int($1)}'); echo "scan_${t}_duration_seconds=${s:-0}"
+            # only exact summary lines; file names in the report can contain anything, even newlines
+            echo "scan_${t}_files=$(grep -a -m1 -E '^Scanned files: [0-9]+$' "$f" | grep -oE '[0-9]+$')"
+            s=$(grep -a -m1 -E '^Time: [0-9.]+ sec' "$f" | grep -oE '[0-9]+' | head -1); echo "scan_${t}_duration_seconds=${s:-0}"
         else echo "scan_${t}_last=0"; fi
     done
     i=$(newest "$QPKG_ROOT/log/integrity-*.log")
@@ -40,7 +41,7 @@ vars(){
     echo "integrity_changes=${c:-0}"; echo "integrity_state_changes=${sc:-0}"
     echo "canary_tripped=$( [ -f $QPKG_ROOT/canary/tripped ] && echo 1 || echo 0)"
     echo "canary_files=$(wc -l < $QPKG_ROOT/canary/manifest 2>/dev/null || echo 0)"
-    echo "quarantine_files=$(ls -1 $QPKG_ROOT/quarantine 2>/dev/null | wc -l)"
+    echo "quarantine_files=$(ls -1d $QPKG_ROOT/quarantine/.meta/*/ 2>/dev/null | wc -l)"
     echo "disk_free_bytes=$(df -Pk "$QPKG_ROOT" | awk 'NR==2{print $4*1024}')"
     echo "clamd_rss_bytes=$( pid_alive $QPKG_ROOT/run/clamd.pid && awk '/VmRSS/{print $2*1024}' /proc/$(cat $QPKG_ROOT/run/clamd.pid)/status || echo 0)"
     echo "posture_findings=$(cat $ST/posture.count 2>/dev/null || echo -1)"
@@ -50,7 +51,24 @@ vars(){
     echo "events_errors_24h=$(awk -v s="$(date -d "@$(( $(now) - 86400 ))" '+%F %T')" 'substr($0,1,19) > s && /\/(error|critical)\]/' $QPKG_ROOT/log/barnacle.log 2>/dev/null | wc -l)"
 }
 
-load_vars(){ eval "$(vars | sed "s/'/'\\\\''/g; s/^\([a-z0-9_]*\)=\(.*\)$/\1='\2'/")"; }
+# vars: raw_vars made safe. Only known-shaped lines pass, first value per key wins, every value
+# is numeric except a few version strings limited to [A-Za-z0-9 ._-]. Nothing is ever eval'd.
+vars(){
+    raw_vars | awk '
+        !/^[a-z0-9_]+=/ {next}
+        { k=$0; sub(/=.*/,"",k); v=substr($0, length(k)+2) }
+        (k in seen) {next}
+        { seen[k]=1 }
+        k=="version" || k=="barnacle_version" || k=="update_available" {
+            if (v !~ /^[A-Za-z0-9 ._-]*$/) v=""; print k "=" v; next }
+        { if (v !~ /^-?[0-9]+$/) v=0; print k "=" v }'
+}
+# load_vars: set the variables from vars without eval (export takes the name=value as data)
+load_vars(){
+    while IFS= read -r line; do export "$line"; done <<EOF
+$(vars)
+EOF
+}
 
 metrics(){ # Prometheus text format
     load_vars
@@ -96,8 +114,8 @@ ha_state(){ # sensor.<entity> in Home Assistant via REST (attributes carry the d
     [ "$events_errors_24h" -gt 0 ] && status=alert
     [ "$canary_tripped" = 1 ] && status=ransomware
     body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
-    $R/bin/curl -sS -m 20 -o /dev/null -H "Authorization: Bearer $HA_TOKEN" -H 'Content-Type: application/json' \
-        -d "$body" "$HA_URL/api/states/sensor.barnacle_$h" 2>>$QPKG_ROOT/log/barnacle.log
+    curl_cfg url "$HA_URL/api/states/sensor.barnacle_$h" header "Authorization: Bearer $HA_TOKEN" \
+        | $R/bin/curl -K - -sS -m 20 -o /dev/null -H 'Content-Type: application/json' --data-raw "$body" 2>>$QPKG_ROOT/log/barnacle.log
 }
 
 update_check(){ # once a day
@@ -106,12 +124,13 @@ update_check(){ # once a day
     touch "$ST/update.checked"
     if [ -n "${UPDATE_CHECK_URL:-}" ]; then   # GitHub "releases/latest" API URL of Barnacle
         what=Barnacle; cur=$(cat $QPKG_ROOT/BARNACLE_VERSION)
-        latest=$($R/bin/curl -fsSL -m 30 "$UPDATE_CHECK_URL" 2>/dev/null | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"v\{0,1\}\([^"]*\)"$/\1/')
+        latest=$($R/bin/curl -fsSL -m 30 --proto =https --proto-redir =https "$UPDATE_CHECK_URL" 2>/dev/null | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"v\{0,1\}\([^"]*\)"$/\1/')
     else
         what=ClamAV; cur=$(cat $QPKG_ROOT/VERSION)
-        latest=$($R/bin/curl -fsSL -m 30 -A Mozilla/5.0 https://www.clamav.net/downloads 2>/dev/null | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | sort -uV | tail -1)
+        latest=$($R/bin/curl -fsSL -m 30 --proto =https --proto-redir =https -A Mozilla/5.0 https://www.clamav.net/downloads 2>/dev/null | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | sort -uV | tail -1)
     fi
-    [ -n "$latest" ] || return 0
+    # a version number only: the value ends up in HTML, JSON and alerts
+    case $latest in ''|*[!0-9.]*) return 0;; esac
     if [ "$latest" != "$cur" ] && [ "$(printf '%s\n%s\n' "$cur" "$latest" | sort -V | tail -1)" = "$latest" ]; then
         if [ "$(cat $ST/update.available 2>/dev/null)" != "$what $latest" ]; then
             echo "$what $latest" > "$ST/update.available"
@@ -130,7 +149,15 @@ login_failures(){ # QTS connection log: action 9 = login failed
     [ "$n" -ge "${LOGIN_FAIL_THRESHOLD:-10}" ] && alert login-failures "$n failed logins in the last 15 minutes: $recent"
 }
 
+rotate_logs(){ # keep barnacle.log under ~5 MB, 3 old copies
+    for f in $QPKG_ROOT/log/barnacle.log; do
+        [ -f "$f" ] && [ "$(wc -c < "$f")" -gt 5000000 ] || continue
+        rm -f "$f.3"; [ -f "$f.2" ] && mv "$f.2" "$f.3"; [ -f "$f.1" ] && mv "$f.1" "$f.2"; mv "$f" "$f.1"; : > "$f"
+    done
+}
+
 run(){
+    rotate_logs
     heartbeat health start
     issues=""
     if [ "${CLAMD_ENABLE:-yes}" = yes ] && ! pid_alive $QPKG_ROOT/run/clamd.pid; then

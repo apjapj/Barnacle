@@ -22,15 +22,19 @@ deploy(){
         d=$(readlink -f "$s") || continue; [ -d "$d" ] || continue
         for n in $NAMES; do
             f=$d/$n
+            # never write through a symlink someone planted under a canary name
+            [ -L "$f" ] && rm -f -- "$f"
             if [ ! -f "$f" ]; then
-                {   echo "This is a ransomware canary file placed by Barnacle on $(hostname)."
+                ( set -C; {   echo "This is a ransomware canary file placed by Barnacle on $(hostname)."
                     echo "Do not open, edit, rename or delete it: any change raises a critical alert."
                     echo "To remove canaries: /opt/barnacle/barnacle.sh canary remove"
                     head -c 20000 /dev/urandom | tr -dc 'A-Za-z0-9+/' | sed 's/.\{76\}/&\n/g'
-                } > "$f"
+                } > "$f" ) 2>/dev/null || continue
                 chmod 644 "$f"
             fi
-            echo "$f $(sha256sum "$f" | cut -d' ' -f1)" >> "$MAN.new"
+            [ -f "$f" ] && [ ! -L "$f" ] || continue
+            # manifest: "<sha256> <path>" (hash first, so paths with spaces survive)
+            echo "$(sha256sum "$f" | cut -d' ' -f1) $f" >> "$MAN.new"
         done
     done
     mv "$MAN.new" "$MAN"
@@ -56,8 +60,11 @@ trip(){ # $1 = summary
 check(){
     [ -s "$MAN" ] || deploy >/dev/null
     problems=""
-    while read -r f h; do
-        if [ ! -f "$f" ]; then problems="$problems; deleted or renamed: $f"
+    # pre-0.1.3 manifests were "<path> <hash>"; rebuild them quietly
+    head -1 "$MAN" | grep -qE '^[0-9a-f]{64} /' || deploy >/dev/null
+    while read -r h f; do
+        if [ -L "$f" ]; then problems="$problems; replaced by a link: $f"
+        elif [ ! -f "$f" ]; then problems="$problems; deleted or renamed: $f"
         elif [ "$(sha256sum "$f" | cut -d' ' -f1)" != "$h" ]; then problems="$problems; modified: $f"
         fi
     done < "$MAN"
@@ -71,7 +78,8 @@ check(){
         for s in $SHARES; do
             d=$(readlink -f "$s") || continue
             # shellcheck disable=SC2086
-            h=$(set -f; $NICE find "$d" \( -name '@Recycle' -o -name '.@__thumb' -o -name '@Recently-Snapshot' \) -prune -o \
+            # skip QTS's own folders only at the share root (a sub-folder named "@Recycle" is still searched)
+            h=$(set -f; $NICE find "$d" \( -path "$d/@Recycle" -o -path "$d/.@__thumb" -o -path "$d/@Recently-Snapshot" \) -prune -o \
                 -type f -newer "$C/find.marker" \( $expr \) -print 2>/dev/null | head -20)
             [ -n "$h" ] && hits="$hits $(echo "$h" | head -5 | tr '\n' ' ')"
         done
@@ -96,7 +104,7 @@ check(){
 case "$1" in
     deploy) deploy;;
     check) check;;
-    remove) while read -r f h; do rm -f "$f"; done < "$MAN" 2>/dev/null; rm -f "$MAN"; echo removed;;
+    remove) while read -r h f; do case $f in /share/*) rm -f -- "$f";; esac; done < "$MAN" 2>/dev/null; rm -f "$MAN"; echo removed;;
     resume) for s in smb.sh atalk.sh nfs ftp.sh; do [ -x /etc/init.d/$s ] && /etc/init.d/$s start >/dev/null 2>&1; done
             rm -f "$C/sharing-stopped"; mv "$C/tripped" "$C/tripped.$(date +%Y%m%d%H%M%S)" 2>/dev/null; deploy; alert service "file sharing resumed, canaries re-armed";;
     rearm) mv "$C/tripped" "$C/tripped.$(date +%Y%m%d%H%M%S)" 2>/dev/null; rm -f "$MAN"; deploy;;

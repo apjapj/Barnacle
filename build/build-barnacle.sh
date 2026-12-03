@@ -5,6 +5,8 @@ V=$1
 OUT=/out/bundle
 cd /work
 [ -f clamav-$V.tar.gz ] || curl -sSfLO https://www.clamav.net/downloads/production/clamav-$V.tar.gz
+# refuse sources whose checksum is not pinned in build/checksums.sha256
+grep " clamav-$V.tar.gz$" /checksums.sha256 | sha256sum -c - || { echo "clamav-$V.tar.gz: checksum not pinned or wrong"; exit 1; }
 rm -rf clamav-$V && tar xzf clamav-$V.tar.gz && cd clamav-$V
 cmake -S . -B b -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX=/opt/barnacle \

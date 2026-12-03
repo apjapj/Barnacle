@@ -23,9 +23,9 @@ ch_ntfy(){ CH=ntfy
     [ -n "${NTFY_URL:-}" ] && min_ok "$NTFY_MIN_LEVEL" || return 0
     case $LEVEL in critical) p=5;; error) p=4;; warning) p=3;; *) p=2;; esac
     set -- -H "Title: $(title)" -H "Priority: $p" -H "Tags: shield,${CAT}"
-    [ -n "${NTFY_TOKEN:-}" ] && set -- "$@" -H "Authorization: Bearer $NTFY_TOKEN"
     [ -n "${NTFY_CLICK_URL:-}" ] && set -- "$@" -H "Click: $NTFY_CLICK_URL"
-    ok_code "$($CURL "$@" --data-binary "$MSG" "$NTFY_URL")"
+    # topic URL and token are secrets: pass them through curl's config on stdin, not argv
+    ok_code "$( { curl_cfg url "$NTFY_URL"; [ -n "${NTFY_TOKEN:-}" ] && curl_cfg header "Authorization: Bearer $NTFY_TOKEN"; } | $CURL -K - "$@" --data-raw "$MSG")"
 }
 
 ch_mattermost(){ CH=mattermost
@@ -35,7 +35,7 @@ ch_mattermost(){ CH=mattermost
     extra=""; [ -n "${MATTERMOST_CHANNEL:-}" ] && extra="\"channel\":\"$MATTERMOST_CHANNEL\","
     [ -n "${MATTERMOST_USERNAME:-}" ] && extra="$extra\"username\":\"$MATTERMOST_USERNAME\","
     body="{${extra}\"attachments\":[{\"fallback\":\"$t: $m\",\"color\":\"$col\",\"title\":\"$(icon) $t\",\"text\":\"$m\"}]}"
-    ok_code "$($CURL -H 'Content-Type: application/json' -d "$body" "$MATTERMOST_WEBHOOK")"
+    ok_code "$(curl_cfg url "$MATTERMOST_WEBHOOK" | $CURL -K - -H 'Content-Type: application/json' --data-raw "$body")"
 }
 
 ch_email(){ CH=email
@@ -52,10 +52,10 @@ ch_email(){ CH=email
     } > "$f"
     set -- --mail-from "${EMAIL_FROM:-barnacle@$HOST}"
     for r in $(echo "$EMAIL_TO" | tr ',' ' '); do set -- "$@" --mail-rcpt "$r"; done
-    [ -n "${EMAIL_USER:-}" ] && set -- "$@" --user "$EMAIL_USER:$EMAIL_PASS"
     # smtps:// is TLS from the start; for smtp:// require STARTTLS unless EMAIL_STARTTLS=no
     [ "${EMAIL_STARTTLS:-yes}" = no ] || set -- "$@" --ssl-reqd
-    code=$($R/bin/curl -sS -m 60 -w '%{response_code}' -o /dev/null "$@" -T "$f" "$EMAIL_SMTP_URL" 2>>"$QPKG_ROOT/log/barnacle.log")
+    code=$( { curl_cfg url "$EMAIL_SMTP_URL"; [ -n "${EMAIL_USER:-}" ] && curl_cfg user "$EMAIL_USER:$EMAIL_PASS"; } \
+            | $R/bin/curl -K - -sS -m 60 -w '%{response_code}' -o /dev/null "$@" -T "$f" 2>>"$QPKG_ROOT/log/barnacle.log")
     rm -f "$f"; ok_code "$code"
 }
 
@@ -64,11 +64,11 @@ ch_homeassistant(){ CH=homeassistant
     m=$(printf "%s" "$MSG" | json_escape)
     body="{\"host\":\"$HOST\",\"level\":\"$LEVEL\",\"category\":\"$CAT\",\"message\":\"$m\",\"time\":\"$(date '+%FT%T%z')\"}"
     if [ -n "${HA_WEBHOOK_URL:-}" ]; then
-        ok_code "$($CURL -H 'Content-Type: application/json' -d "$body" "$HA_WEBHOOK_URL")"
+        ok_code "$(curl_cfg url "$HA_WEBHOOK_URL" | $CURL -K - -H 'Content-Type: application/json' --data-raw "$body")"
     fi
     if [ -n "${HA_MQTT_URL:-}" ]; then   # e.g. mqtt://ha.example.com:1883/barnacle/mynas/event
-        set --; [ -n "${HA_MQTT_USER:-}" ] && set -- -u "$HA_MQTT_USER:$HA_MQTT_PASS"
-        $R/bin/curl -sS -m 15 "$@" -d "$body" "$HA_MQTT_URL" >/dev/null 2>&1 || echo "$(date '+%F %T') notify mqtt failed" >> "$QPKG_ROOT/log/barnacle.log"
+        { curl_cfg url "$HA_MQTT_URL"; [ -n "${HA_MQTT_USER:-}" ] && curl_cfg user "$HA_MQTT_USER:$HA_MQTT_PASS"; } \
+            | $R/bin/curl -K - -sS -m 15 --data-raw "$body" >/dev/null 2>&1 || echo "$(date '+%F %T') notify mqtt failed" >> "$QPKG_ROOT/log/barnacle.log"
     fi
     return 0
 }
@@ -77,9 +77,8 @@ ch_webhook(){ CH=webhook
     [ -n "${WEBHOOK_URL:-}" ] && min_ok "$WEBHOOK_MIN_LEVEL" || return 0
     m=$(printf "%s" "$MSG" | json_escape)
     body="{\"host\":\"$HOST\",\"level\":\"$LEVEL\",\"category\":\"$CAT\",\"message\":\"$m\",\"time\":\"$(date '+%FT%T%z')\"}"
-    set -- -H 'Content-Type: application/json'
-    [ -n "${WEBHOOK_AUTH_HEADER:-}" ] && set -- "$@" -H "$WEBHOOK_AUTH_HEADER"
-    ok_code "$($CURL "$@" -d "$body" "$WEBHOOK_URL")"
+    ok_code "$( { curl_cfg url "$WEBHOOK_URL"; [ -n "${WEBHOOK_AUTH_HEADER:-}" ] && curl_cfg header "$WEBHOOK_AUTH_HEADER"; } \
+              | $CURL -K - -H 'Content-Type: application/json' --data-raw "$body")"
 }
 
 CHANNELS="ntfy mattermost email homeassistant webhook"

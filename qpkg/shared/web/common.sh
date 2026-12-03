@@ -34,11 +34,32 @@ qts_admin(){
     fi
     return 0
 }
-auth_log(){ # why access was refused (never logs the session id)
-    echo "$(date '+%F %T') [web/info] status page refused for ${REMOTE_ADDR:-?}: $1" >> "$QPKG_ROOT/log/barnacle.log"
+auth_log(){ # why access was refused (never logs the session id); at most once a minute
+    [ -n "${AUTH_QUIET:-}" ] && return 0
+    st=$QPKG_ROOT/run/auth_log.stamp
+    [ -f "$st" ] && [ $(( $(date +%s) - $(stat -c %Y "$st") )) -lt 60 ] && return 0
+    touch "$st"
+    echo "$(date '+%F %T') [web/info] status page refused for $(printf '%s' "${REMOTE_ADDR:-?}" | tr -cd '0-9a-fA-F:.'): $1" >> "$QPKG_ROOT/log/barnacle.log"
 }
-token_ok(){ # metrics/status JSON: open unless METRICS_TOKEN is set
-    [ -z "${METRICS_TOKEN:-}" ] && return 0
-    [ "$(param token "${QUERY_STRING:-}")" = "$METRICS_TOKEN" ] && return 0
-    [ "${HTTP_AUTHORIZATION:-}" = "Bearer $METRICS_TOKEN" ]
+token_ok(){ # metrics/status JSON: METRICS_TOKEN (generated at install), or a QTS admin session
+    [ "${METRICS_TOKEN:-}" = open ] && return 0          # explicit opt-out
+    if [ -n "${METRICS_TOKEN:-}" ]; then
+        [ "${HTTP_AUTHORIZATION:-}" = "Bearer $METRICS_TOKEN" ] && return 0
+        [ "$(param token "${QUERY_STRING:-}")" = "$METRICS_TOKEN" ] && return 0
+    fi
+    AUTH_QUIET=1 qts_admin "$(cookie NAS_SID)"
+}
+
+# Form token for POST actions: derived from the session with a server-side secret, so the
+# session id itself never has to be put into the page.
+csrf_token(){
+    sec=$QPKG_ROOT/run/csrf.secret
+    [ -s "$sec" ] || { (umask 077; head -c 64 /dev/urandom | sha256sum | cut -c1-64 > "$sec"); }
+    printf '%s:%s' "$(cat "$sec")" "$1" | sha256sum | cut -c1-40
+}
+
+# Response headers: no framing by other sites, no external content, no MIME sniffing.
+security_headers(){
+    printf 'X-Frame-Options: SAMEORIGIN\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n'
+    printf "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'self'; base-uri 'none'\r\n"
 }

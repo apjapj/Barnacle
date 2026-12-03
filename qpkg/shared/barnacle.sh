@@ -39,10 +39,16 @@ render(){ # template -> etc/ (only if the user has no copy yet)
 
 setup(){
     mkdir -p "$QPKG_ROOT/etc" "$QPKG_ROOT/db" "$QPKG_ROOT/log" "$QPKG_ROOT/run" "$QPKG_ROOT/tmp" "$QPKG_ROOT/quarantine"
+    chmod 700 "$QPKG_ROOT/tmp" "$QPKG_ROOT/run" "$QPKG_ROOT/quarantine" "$QPKG_ROOT/log"
     load_settings
     [ -L $R ] || [ ! -e $R ] || { echo "/opt/barnacle exists and is not a symlink"; exit 1; }
     ln -sfn "$QPKG_ROOT" $R
     render freshclam.conf; render clamd.conf
+    if grep -q '^ExcludePath /@Recycle/$' "$QPKG_ROOT/etc/clamd.conf"; then   # pre-0.1.3 patterns
+        sed -i -e '/^ExcludePath \/@Recycle\/$/d' -e '/^ExcludePath \/\\.@__thumb\/$/d' -e '/^ExcludePath \/@Recently-Snapshot\/$/d' \
+               -e '/^ExcludePath \/\\.@__qini$/d' -e '/^ExcludePath \/\\.streams\/$/d' -e '/^ExcludePath \^\/share\/CACHEDEV\[0-9\]+_DATA\/\\.qpkg\/$/d' "$QPKG_ROOT/etc/clamd.conf"
+        sed -n '/^ExcludePath/p' "$QPKG_ROOT/defaults/clamd.conf" >> "$QPKG_ROOT/etc/clamd.conf"
+    fi
     [ -f "$QPKG_ROOT/etc/extra-sigs.conf" ] || cp "$QPKG_ROOT/defaults/extra-sigs.conf" "$QPKG_ROOT/etc/"
     # freshclam Checks follows barnacle.conf
     sed -i "s|^Checks .*|Checks $FRESHCLAM_CHECKS|" "$QPKG_ROOT/etc/freshclam.conf"
@@ -53,40 +59,56 @@ setup(){
     for t in $PRIVATE_TOOLS; do ln -sf _wrapper "$QPKG_ROOT/bin/$t"; done
     if [ ! -f "$QPKG_ROOT/etc/notify.conf" ]; then cp "$QPKG_ROOT/defaults/notify.conf" "$QPKG_ROOT/etc/"; fi
     chmod 600 "$QPKG_ROOT/etc/notify.conf"
+    # metrics/status JSON need a token: generate one if none is set ("open" keeps them public)
+    if grep -q '^METRICS_TOKEN=""' "$QPKG_ROOT/etc/notify.conf"; then
+        tok=$(head -c 64 /dev/urandom | sha256sum | cut -c1-40)
+        sed -i "s|^METRICS_TOKEN=\"\"|METRICS_TOKEN=\"$tok\"|" "$QPKG_ROOT/etc/notify.conf"
+    fi
     # status page, metrics and JSON under the QTS web server: /cgi-bin/qpkg/Barnacle/
     [ -d /home/httpd/cgi-bin/qpkg ] && ln -sfn "$QPKG_ROOT/web" /home/httpd/cgi-bin/qpkg/$QPKG_NAME
 }
 
 
+# The crontab is rewritten through a private temp file (not /tmp, which other users can write),
+# under a lock, and never replaced by an empty or much shorter file.
+CT=$QPKG_ROOT/tmp/cron.$$
 cron_set(){
-    grep -v "$TAG" $CRON > /tmp/barnacle.cron.$$
+    mkdir -p "$QPKG_ROOT/tmp"; grep -v "$TAG" $CRON > $CT || { rm -f $CT; return 1; }
     [ -n "$SCAN_PATHS" ] && [ -n "$SCAN_SCHEDULE" ] && \
-        echo "$SCAN_SCHEDULE $R/barnacle.sh scan >/dev/null 2>&1 $TAG" >> /tmp/barnacle.cron.$$
+        echo "$SCAN_SCHEDULE $R/barnacle.sh scan >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$SCAN_MONTHLY_PATHS" ] && [ -n "$SCAN_MONTHLY_SCHEDULE" ] && \
-        echo "$SCAN_MONTHLY_SCHEDULE $R/barnacle.sh scan --monthly >/dev/null 2>&1 $TAG" >> /tmp/barnacle.cron.$$
+        echo "$SCAN_MONTHLY_SCHEDULE $R/barnacle.sh scan --monthly >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$EXTRA_SIGS_SCHEDULE" ] && \
-        echo "$EXTRA_SIGS_SCHEDULE $R/sigs.sh >/dev/null 2>&1 $TAG" >> /tmp/barnacle.cron.$$
+        echo "$EXTRA_SIGS_SCHEDULE $R/sigs.sh >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$INTEGRITY_SCHEDULE" ] && \
-        echo "$INTEGRITY_SCHEDULE $R/guard.sh check >/dev/null 2>&1 $TAG" >> /tmp/barnacle.cron.$$
+        echo "$INTEGRITY_SCHEDULE $R/guard.sh check >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$RANSOM_SCHEDULE" ] && \
-        echo "$RANSOM_SCHEDULE $R/canary.sh check >/dev/null 2>&1 $TAG" >> /tmp/barnacle.cron.$$
+        echo "$RANSOM_SCHEDULE $R/canary.sh check >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$HEALTH_SCHEDULE" ] && \
-        echo "$HEALTH_SCHEDULE $R/health.sh run >/dev/null 2>&1 $TAG" >> /tmp/barnacle.cron.$$
+        echo "$HEALTH_SCHEDULE $R/health.sh run >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$POSTURE_SCHEDULE" ] && \
-        echo "$POSTURE_SCHEDULE $R/posture.sh >/dev/null 2>&1 $TAG" >> /tmp/barnacle.cron.$$
+        echo "$POSTURE_SCHEDULE $R/posture.sh >/dev/null 2>&1 $TAG" >> $CT
     if [ -n "$DIGEST_SCHEDULE" ] && [ "$DIGEST" != off ]; then
         ds=$DIGEST_SCHEDULE; [ "$DIGEST" = weekly ] && ds="$(echo "$ds" | awk '{print $1, $2, "*", "*", "1"}')"
-        echo "$ds $R/notify.sh digest $DIGEST >/dev/null 2>&1 $TAG" >> /tmp/barnacle.cron.$$
+        echo "$ds $R/notify.sh digest $DIGEST >/dev/null 2>&1 $TAG" >> $CT
     fi
     cron_apply
 }
-cron_clear(){ grep -v "$TAG" $CRON > /tmp/barnacle.cron.$$; cron_apply; }
+cron_clear(){ mkdir -p "$QPKG_ROOT/tmp"; grep -v "$TAG" $CRON > $CT || { rm -f $CT; return 1; }; cron_apply; }
 cron_apply(){
-    if ! cmp -s /tmp/barnacle.cron.$$ $CRON; then
-        cat /tmp/barnacle.cron.$$ > $CRON
-        crontab $CRON && /etc/init.d/crond.sh restart >/dev/null 2>&1
+    mkdir -p "$QPKG_ROOT/tmp"; chmod 700 "$QPKG_ROOT/tmp"
+    old=$(grep -vc "$TAG" $CRON 2>/dev/null); new=$(grep -vc "$TAG" "$CT" 2>/dev/null)
+    if [ ! -s "$CT" ] || [ "${new:-0}" -lt "${old:-0}" ]; then
+        alert service-error "crontab not updated: the new version would lose system entries ($new < $old lines)"
+        rm -f "$CT"; return 1
     fi
-    rm -f /tmp/barnacle.cron.$$
+    if ! cmp -s "$CT" $CRON; then
+        lock=$QPKG_ROOT/run/cron.lock; i=0
+        while ! mkdir "$lock" 2>/dev/null; do i=$((i+1)); [ $i -gt 30 ] && break; sleep 1; done
+        cp "$CT" "$CRON.barnacle-new" && mv "$CRON.barnacle-new" $CRON && crontab $CRON && /etc/init.d/crond.sh restart >/dev/null 2>&1
+        rmdir "$lock" 2>/dev/null
+    fi
+    rm -f "$CT"
 }
 
 have_db(){ ls "$QPKG_ROOT"/db/main.c?d "$QPKG_ROOT"/db/daily.c?d >/dev/null 2>&1; }
@@ -165,7 +187,7 @@ scan(){
     else
         # shellcheck disable=SC2086
         $R/bin/clamscan -r --infected --cross-fs=no $act $SCAN_OPTS \
-            --exclude-dir='/@Recycle$' --exclude-dir='/@Recently-Snapshot$' --exclude-dir='/\.@__thumb$' \
+            --exclude-dir='^/share/(CACHEDEV[0-9]+_DATA/)?[^/]+/(@Recycle|@Recently-Snapshot|\.@__thumb)$' \
             $paths > "$out" 2>&1
     fi
     rc=$?
@@ -191,30 +213,62 @@ scan(){
     return $rc
 }
 
-quarantine_record(){ # remember where moved files came from: id|date|original|signature|quarantined path
-    grep -E ": moved to '" "$1" 2>/dev/null | while IFS= read -r l; do
-        orig=${l%%: moved to *}; q=$(echo "$l" | sed "s/.*: moved to '\(.*\)'.*/\1/")
-        sig=$(grep -F "$orig: " "$1" | grep ' FOUND$' | head -1 | sed 's/.*: \(.*\) FOUND$/\1/')
-        echo "$(date +%s)$(echo "$orig" | md5sum | cut -c1-6)|$(date '+%F %T')|$orig|$sig|$q" >> $QPKG_ROOT/quarantine/index
+quarantine_record(){ # remember where moved files came from (one meta folder per entry)
+    # A file name can contain anything, including newlines, so the scan report can hold forged
+    # lines. Only accept entries whose quarantined file really is a regular file directly inside
+    # the quarantine folder, and keep the original path as data in its own file.
+    Q=$QPKG_ROOT/quarantine; mkdir -p "$Q/.meta"; chmod 700 "$Q" "$Q/.meta"
+    grep -a -E ": moved to '" "$1" 2>/dev/null | while IFS= read -r l; do
+        orig=${l%: moved to *}
+        q=${l##*: moved to \'}; q=${q%\'}
+        qn=${q##*/}
+        case $q in "$Q/$qn"|"/opt/barnacle/quarantine/$qn") ;; *) continue;; esac
+        case $qn in ''|.*|*/*) continue;; esac
+        [ -f "$Q/$qn" ] && [ ! -L "$Q/$qn" ] || continue
+        id=$(printf '%s %s %s' "$(date +%s)" "$qn" "$orig" | md5sum | cut -c1-16)
+        m=$Q/.meta/$id; mkdir -p "$m" || continue
+        printf '%s' "$orig" > "$m/orig"
+        printf '%s' "$qn" > "$m/qname"
+        date '+%F %T' > "$m/date"
+        grep -a -F "$orig: " "$1" | grep -a ' FOUND$' | head -1 | sed 's/.*: \([^:]*\) FOUND$/\1/' | tr -cd 'A-Za-z0-9._:/+-' | cut -c1-120 > "$m/sig"
     done
 }
 
 quarantine(){
-    idx=$QPKG_ROOT/quarantine/index
+    Q=$QPKG_ROOT/quarantine
     case $1 in
-        list) [ -s $idx ] && awk -F'|' '{printf "%s  %s  %s  (%s)\n", $1, $2, $3, $4}' $idx || echo "quarantine is empty";;
+        list)
+            n=0
+            for m in "$Q"/.meta/*; do
+                [ -d "$m" ] || continue; n=$((n+1))
+                printf '%s  %s  %s  (%s)\n' "${m##*/}" "$(cat "$m/date")" "$(cat "$m/orig" | sed 's/[[:cntrl:]]/?/g')" "$(cat "$m/sig")"
+            done
+            [ $n -gt 0 ] || echo "quarantine is empty";;
         release|delete)
-            line=$(grep "^$2|" $idx 2>/dev/null) || { echo "no quarantine entry $2"; return 1; }
-            orig=$(echo "$line" | cut -d'|' -f3); q=$(echo "$line" | cut -d'|' -f5)
-            case $q in "$QPKG_ROOT"/quarantine/*|/opt/barnacle/quarantine/*) ;; *) echo "bad quarantine path"; return 1;; esac
+            id=$2
+            case $id in ''|*[!0-9a-f]*) echo "invalid quarantine id"; return 1;; esac
+            m=$Q/.meta/$id
+            [ -d "$m" ] || { echo "no quarantine entry $id"; return 1; }
+            orig=$(cat "$m/orig"); qn=$(cat "$m/qname")
+            case $qn in ''|.*|*/*) echo "bad quarantine entry"; return 1;; esac
+            q=$Q/$qn
+            [ -f "$q" ] && [ ! -L "$q" ] || { echo "quarantined file is missing"; return 1; }
             if [ "$1" = release ]; then
-                [ -e "$orig" ] && { echo "$orig exists, not overwriting"; return 1; }
-                mkdir -p "$(dirname "$orig")" && mv "$q" "$orig" || return 1
+                # only back into a share, never over an existing path or through a symlink
+                d=$(dirname -- "$orig")
+                case $orig in /share/*) ;; *) echo "refusing to restore outside /share: $orig"; return 1;; esac
+                case $orig in */../*|*/..|*/./*) echo "refusing path with . or .. parts"; return 1;; esac
+                rd=$(readlink -f -- "$d" 2>/dev/null)
+                case $rd in /share/CACHEDEV*_DATA/.qpkg*|/share/CACHEDEV*_DATA/*/.qpkg*) echo "refusing to restore into an app folder"; return 1;;
+                            /share/*) ;; *) echo "refusing: folder resolves outside /share ($rd)"; return 1;; esac
+                [ -d "$d" ] && [ ! -L "$d" ] || { echo "original folder is gone or is a link: $d"; return 1; }
+                { [ -e "$orig" ] || [ -L "$orig" ]; } && { echo "$orig exists, not overwriting"; return 1; }
+                mv -- "$q" "$orig" || return 1
                 alert quarantine "released from quarantine: $orig"; echo "restored $orig"
             else
                 rm -f -- "$q"; alert quarantine "deleted from quarantine: $orig"; echo "deleted $orig"
             fi
-            grep -v "^$2|" $idx > $idx.new; mv $idx.new $idx;;
+            rm -rf -- "$m";;
         *) echo "Usage: quarantine list|release <id>|delete <id>";;
     esac
 }

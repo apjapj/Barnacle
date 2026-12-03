@@ -7,6 +7,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 HOST=${QNAP_HOST:?set QNAP_HOST, e.g. QNAP_HOST=admin@my-nas.example.com}
 WORKDIR=${QNAP_WORKDIR:-/share/CACHEDEV1_DATA/barnacle-build}
+# this folder is deleted on the NAS: only accept a dedicated build folder
+case $WORKDIR in /share/*/barnacle-build|/share/*/barnacle-build-*) ;; *) echo "QNAP_WORKDIR must be /share/<volume>/barnacle-build[-name]"; exit 1;; esac
+case $WORKDIR in *..*|*" "*) echo "QNAP_WORKDIR must not contain .. or spaces"; exit 1;; esac
 V=${1:-$(curl -sSL -A Mozilla/5.0 https://www.clamav.net/downloads | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | sort -uV | tail -1)}
 BV=$(cat BARNACLE_VERSION)
 echo "== Barnacle $BV with ClamAV $V"
@@ -15,6 +18,7 @@ docker build -q -t barnacle-build build >/dev/null
 mkdir -p out cache
 docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     -v "$PWD/cache:/work" -v "$PWD/out:/out" -v "$PWD/build/build-barnacle.sh:/b.sh:ro" \
+    -v "$PWD/build/checksums.sha256:/checksums.sha256:ro" \
     barnacle-build sh /b.sh "$V" > out/build.log 2>&1 || { tail -30 out/build.log; exit 1; }
 
 S=out/stage/Barnacle

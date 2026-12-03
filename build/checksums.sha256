@@ -1,0 +1,4 @@
+# sha256 of upstream sources used by the build. Add a line when building a new version;
+# the build refuses any source that is not listed here.
+90284644e5568732c15fc4f4312fd0f09ac14c14e5b29fba3909d4da4e281b1e  clamav-1.5.5.tar.gz
+23762b05f46111edeb3c8a05016c8731c01bdb8c1f91be48c156c31ab85e74c4  aide-0.19.2.tar.gz

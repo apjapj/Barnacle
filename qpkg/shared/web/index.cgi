@@ -1,19 +1,21 @@
 #!/bin/sh
 # Status page and actions. Viewing and actions both need a QTS administrator session.
 . "$(dirname "$0")/common.sh"
-SID=$(cookie NAS_SID); [ -n "$SID" ] || SID=$(param sid "${QUERY_STRING:-}")
+# session only from the QTS cookie (never from the URL, where it would leak into logs)
+SID=$(cookie NAS_SID)
 if ! qts_admin "$SID"; then
-    printf 'Status: 403 Forbidden\r\nContent-Type: text/html\r\n\r\n'
+    printf 'Status: 403 Forbidden\r\nContent-Type: text/html\r\n'; security_headers; printf '\r\n'
     echo "<html><body style='font-family:sans-serif'><h3>Barnacle</h3><p>Please sign in to QTS as an administrator, then open this page from App Center.</p></body></html>"
     exit 0
 fi
 msg=""
 if [ "${REQUEST_METHOD:-GET}" = POST ]; then
     body=$(head -c "${CONTENT_LENGTH:-0}")
-    a=$(param action "$body"); arg=$(param arg "$body")
-    if [ "$(param sid "$body")" != "$SID" ]; then msg="Request refused (session mismatch)."
+    a=$(param action "$body"); arg=$(param arg "$body" | tr -cd '0-9a-f' | cut -c1-32)
+    if [ "$(param csrf "$body")" != "$(csrf_token "$SID")" ]; then msg="Request refused (form expired, please reload the page)."
     else case $a in
-        scan)        ( $R/barnacle.sh scan >/dev/null 2>&1 & ); msg="Weekly-tier scan started.";;
+        scan)        if pid_alive $QPKG_ROOT/run/scan.lock/pid; then msg="A scan is already running."
+                     else ( $R/barnacle.sh scan >/dev/null 2>&1 & ); msg="Weekly-tier scan started."; fi;;
         sigs)        ( $R/sigs.sh >/dev/null 2>&1 & ); msg="Extra signature update started.";;
         update)      ( $R/bin/freshclam --stdout --foreground >/dev/null 2>&1 & ); msg="Signature update started.";;
         integrity)   $R/guard.sh check >/dev/null 2>&1; msg="Integrity check done.";;
@@ -27,12 +29,16 @@ if [ "${REQUEST_METHOD:-GET}" = POST ]; then
         *) msg="Unknown action.";;
     esac; alert service "status page: $a${arg:+ $arg} by admin from ${REMOTE_ADDR:-?}" ; fi
 fi
-eval "$($R/health.sh vars | sed "s/'/'\\\\''/g; s/^\([a-z0-9_]*\)=\(.*\)$/\1='\2'/")"
+# health.sh vars only emits validated key=value lines; set them without eval
+while IFS= read -r line; do case $line in [a-z]*=*) export "$line";; esac; done <<EOF
+$($R/health.sh vars)
+EOF
 ts(){ [ "${1:-0}" -gt 0 ] 2>/dev/null && date -d "@$1" '+%F %H:%M' || echo never; }
 badge(){ case $1 in ok) c=ok;; warn) c=warn;; *) c=bad;; esac; echo "<span class='b $c'>$2</span>"; }
 # btn <action> <label> [arg] [tooltip]
-btn(){ echo "<form method=post style='display:inline'><input type=hidden name=sid value='$SID'><input type=hidden name=action value='$1'><input type=hidden name=arg value='$(echo "${3:-}" | html)'><button title='$(echo "${4:-}" | html)'>$2</button></form>"; }
-printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
+CSRF=$(csrf_token "$SID")
+btn(){ echo "<form method=post style='display:inline'><input type=hidden name=csrf value='$CSRF'><input type=hidden name=action value='$1'><input type=hidden name=arg value='$(echo "${3:-}" | html)'><button title='$(echo "${4:-}" | html)'>$2</button></form>"; }
+printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n'; security_headers; printf '\r\n'
 cat <<H
 <!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Barnacle – $(hostname)</title>
 <style>
@@ -83,11 +89,13 @@ if [ -n "$i" ] && [ $(( integrity_changes + integrity_state_changes )) -gt 0 ]; 
 fi
 p=$(ls -1t $QPKG_ROOT/log/posture-*.log 2>/dev/null | head -1)
 [ -n "$p" ] && [ "$posture_findings" -gt 0 ] && echo "<div class=card style='margin-top:12px'><h2>QTS settings check-up</h2><pre>$(sed 1d "$p" | html)</pre></div>"
-if [ -s $QPKG_ROOT/quarantine/index ]; then
+if ls -d $QPKG_ROOT/quarantine/.meta/*/ >/dev/null 2>&1; then
     echo "<div class=card style='margin-top:12px'><h2>Quarantine</h2><table>"
-    while IFS='|' read -r id d orig sig q; do
-        echo "<tr><td>$(echo "$orig" | html)<br><small>$(echo "$sig, $d" | html)</small></td><td>$(btn release Restore "$id" 'Move the file back to where it was found') $(btn delete Delete "$id" 'Delete the quarantined file permanently')</td></tr>"
-    done < $QPKG_ROOT/quarantine/index
+    for m in $QPKG_ROOT/quarantine/.meta/*/; do
+        m=${m%/}; id=${m##*/}
+        case $id in *[!0-9a-f]*) continue;; esac
+        echo "<tr><td>$(sed 's/[[:cntrl:]]/?/g' "$m/orig" | html)<br><small>$( { cat "$m/sig"; printf ', '; cat "$m/date"; } | html)</small></td><td>$(btn release Restore "$id" 'Move the file back to where it was found') $(btn delete Delete "$id" 'Delete the quarantined file permanently')</td></tr>"
+    done
     echo "</table></div>"
 fi
 echo "<div class=card style='margin-top:12px'><h2>Recent events</h2><pre>$(tail -40 $QPKG_ROOT/log/barnacle.log | tac 2>/dev/null | html || tail -40 $QPKG_ROOT/log/barnacle.log | html)</pre>"
