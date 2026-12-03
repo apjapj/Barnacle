@@ -12,8 +12,9 @@
 #   names   - a new file with a ransom-note name or a ransomware extension appeared
 #   burst   - one client deleted/renamed many files in 5 minutes (QTS connection log)
 # Any of them raises a critical alert. File sharing is only stopped (CANARY_ACTION=stop-sharing)
-# when at least two different kinds are seen, so one user deleting a canary or creating a file
-# called "x.encrypted" cannot switch off sharing for everyone.
+# when a delete/rename burst (real mass changes by one client) is seen together with at least one
+# other kind within 30 minutes. A single user deleting a canary and creating "x.encrypted"
+# therefore raises the alarm but cannot switch off sharing for everyone.
 R=/opt/barnacle
 . $R/lib.sh
 C=$QPKG_ROOT/canary; mkdir -p "$C"; chmod 700 "$C"
@@ -28,6 +29,7 @@ NAMES="!000-canary-do-not-touch-$TAG.docx zzz-canary-do-not-touch-$TAG.xlsx"
 NOTE_GLOBS='*README_FOR_DECRYPT* !!!_READ_ME* *DECRYPT_INSTRUCTION* *HOW_TO_DECRYPT* *HOW_TO_RECOVER* *RECOVER-FILES* *_readme_.txt !_!_READ_ME*'
 EXT_GLOBS='*.deadbolt *.encrypt *.encrypted *.locked *.crypt *.crypted *.age *.checkmate *.qlocker *.cryptolocker'
 REPEAT_MIN=${CANARY_REALERT_MINUTES:-30}
+NAME_CAP=50000   # per share; reaching it is itself treated as evidence (mass renaming)
 
 remove_canaries(){
     while read -r h f; do
@@ -72,7 +74,7 @@ find_names(){
         d=$(readlink -f "$s") || continue
         # shellcheck disable=SC2086
         $NICE find "$d" \( -path "$d/@Recycle" -o -path "$d/.@__thumb" -o -path "$d/@Recently-Snapshot" \) -prune -o \
-            -type f \( $expr \) -print 2>/dev/null | head -5000
+            -type f \( $expr \) -print 2>/dev/null | head -"$NAME_CAP"
     done | sed 's/[[:cntrl:]]/?/g' | sort -u
     set +f
 }
@@ -82,14 +84,15 @@ stop_sharing(){
     touch "$C/sharing-stopped"
 }
 
-trip(){ # $1 = summary, $2 = number of different kinds of evidence (last 30 minutes)
-    echo "$(date '+%F %T') [$2 kind(s)] $1" >> "$C/tripped"
+trip(){ # $1 = summary, $2 = kinds of evidence in the last 30 min, $3 = 1 if one was a burst
+    echo "$(date '+%F %T') [$2 kind(s)] $(echo "$1" | cut -c1-1000)" >> "$C/tripped"
+    tail -200 "$C/tripped" > "$C/tripped.new" && mv "$C/tripped.new" "$C/tripped"
     act=""
     if [ "${CANARY_ACTION:-alert}" = stop-sharing ] && [ ! -f "$C/sharing-stopped" ]; then
-        if [ "$2" -ge 2 ]; then
+        if [ "$3" = 1 ] && [ "$2" -ge 2 ]; then
             stop_sharing; act=" File sharing (SMB/AFP/NFS/FTP) has been STOPPED; resume with: /opt/barnacle/barnacle.sh canary resume"
         else
-            act=" (Only one kind of evidence: file sharing left running; it is stopped when a second kind appears.)"
+            act=" (File sharing left running: it is stopped only when a delete/rename burst from a client is seen together with another kind of evidence.)"
         fi
     fi
     # rate limit: the same alarm again only after REPEAT_MIN minutes; anything new alerts at once
@@ -125,6 +128,10 @@ check(){
         if [ -s "$C/known-names" ]; then new=$(grep -vxF -f "$C/known-names" "$C/names.now")
         else new=$(cat "$C/names.now"); fi
         mv "$C/names.now" "$C/known-names"
+        # thousands of matching names (or the search cap reached) means mass renaming in itself
+        if [ "$(wc -l < "$C/known-names")" -ge "$NAME_CAP" ]; then
+            problems="$problems; more than $NAME_CAP files with ransomware-like names"; evidence names
+        fi
         if [ -n "$new" ]; then
             problems="$problems; $(echo "$new" | wc -l) new ransom-note or encrypted-file name(s): $(echo "$new" | head -5 | tr '\n' ' ')"
             evidence names
@@ -142,8 +149,9 @@ check(){
     # different kinds seen within the last 30 minutes count together (they may show up in
     # separate runs, e.g. a canary at 10:00 and ransom notes at 10:04)
     kinds=$(awk -v t=$(( $(now) - 1800 )) '$2 >= t {k[$1]=1} END{n=0; for (x in k) n++; print n}' "$C/evidence" 2>/dev/null)
+    hasburst=$(awk -v t=$(( $(now) - 1800 )) '$1=="burst" && $2 >= t {b=1} END{print b+0}' "$C/evidence" 2>/dev/null)
     [ -f "$C/evidence" ] && awk -v t=$(( $(now) - 1800 )) '$2 >= t' "$C/evidence" > "$C/evidence.new" && mv "$C/evidence.new" "$C/evidence"
-    if [ -n "$problems" ]; then trip "${problems#; }" "${kinds:-1}"; heartbeat canary fail "ransomware indicators"; return 1; fi
+    if [ -n "$problems" ]; then trip "${problems#; }" "${kinds:-1}" "${hasburst:-0}"; heartbeat canary fail "ransomware indicators"; return 1; fi
     heartbeat canary ok
     return 0
 }

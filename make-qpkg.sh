@@ -9,7 +9,7 @@ HOST=${QNAP_HOST:?set QNAP_HOST, e.g. QNAP_HOST=admin@my-nas.example.com}
 WORKDIR=${QNAP_WORKDIR:-/share/CACHEDEV1_DATA/barnacle-build}
 # this folder is deleted on the NAS: only accept a dedicated build folder
 case $WORKDIR in /share/*/barnacle-build|/share/*/barnacle-build-*) ;; *) echo "QNAP_WORKDIR must be /share/<volume>/barnacle-build[-name]"; exit 1;; esac
-case $WORKDIR in *..*|*" "*) echo "QNAP_WORKDIR must not contain .. or spaces"; exit 1;; esac
+case $WORKDIR in *..*|*[!A-Za-z0-9/_.-]*) echo "QNAP_WORKDIR may only contain letters, digits, / _ . - (no ..)"; exit 1;; esac
 V=${1:-$(curl -sSL -A Mozilla/5.0 https://www.clamav.net/downloads | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | sort -uV | tail -1)}
 BV=$(cat BARNACLE_VERSION)
 echo "== Barnacle $BV with ClamAV $V"

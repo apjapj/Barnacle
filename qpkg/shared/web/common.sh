@@ -15,7 +15,8 @@ qts_auth_xml(){
     ip=$(ps 2>/dev/null | grep '[_]thttpd_' | grep -o -- '-p [0-9]*' | head -1 | cut -d' ' -f2)
     for u in ${ip:+http://127.0.0.1:$ip} https://127.0.0.1:$(/sbin/getcfg Stunnel Port -d 443) \
              http://127.0.0.1:$(/sbin/getcfg System 'Web Access Port' -d 8080); do
-        r=$($R/bin/curl -sk -m 10 "$u/cgi-bin/authLogin.cgi?sid=$1" 2>/dev/null)
+        # session id via curl's config on stdin, not on the command line
+        r=$(curl_cfg url "$u/cgi-bin/authLogin.cgi?sid=$1" | $R/bin/curl -K - -sk -m 10 2>/dev/null)
         case $r in *authPassed*) echo "$r"; return 0;; esac
     done
     return 1
@@ -54,7 +55,8 @@ token_ok(){ # metrics/status JSON: METRICS_TOKEN (generated at install), or a QT
 # session id itself never has to be put into the page.
 csrf_token(){
     sec=$QPKG_ROOT/run/csrf.secret
-    [ -s "$sec" ] || { (umask 077; head -c 64 /dev/urandom | sha256sum | cut -c1-64 > "$sec"); }
+    # create once, atomically (two first requests at the same time must agree on the secret)
+    [ -s "$sec" ] || { (umask 077; head -c 64 /dev/urandom | sha256sum | cut -c1-64 > "$sec.$$" && ln "$sec.$$" "$sec" 2>/dev/null; rm -f "$sec.$$"); }
     printf '%s:%s' "$(cat "$sec")" "$1" | sha256sum | cut -c1-40
 }
 

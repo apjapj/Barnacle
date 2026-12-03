@@ -306,6 +306,7 @@ Create one check per job with a matching period and grace time:
 | `HEARTBEAT_URL_SIGS` | extra signatures | 6 h | 2 h |
 | `HEARTBEAT_URL_INTEGRITY` | integrity check | 1 day | 2 h |
 | `HEARTBEAT_URL_SCAN` | weekly scan | 7 days | 1 day |
+| `HEARTBEAT_URL_ADVISORIES` | advisory check | 1 day | 2 h |
 
 **healthchecks.io** (or self-hosted Healthchecks), `HEARTBEAT_STYLE="healthchecks"`:
 the NAS calls `<url>/start`, `<url>` on success and `<url>/fail` on failure.
@@ -374,6 +375,8 @@ Metrics (all labelled `host`):
 | `barnacle_integrity_last_timestamp`, `_integrity_file_changes`, `_integrity_state_changes` | watchdog |
 | `barnacle_canary_tripped`, `barnacle_canary_files` | ransomware canaries |
 | `barnacle_quarantine_files`, `barnacle_disk_free_bytes`, `barnacle_clamd_rss_bytes` | housekeeping |
+| `barnacle_advisories_relevant`, `barnacle_advisories_exploited` | QNAP advisories (90 days) / exploited (KEV) |
+| `barnacle_clock_offset_seconds`, `barnacle_net_reachable`, `barnacle_net_failing_runs` | clock and connectivity |
 | `barnacle_posture_findings`, `barnacle_login_failures_24h`, `barnacle_errors_24h` | security |
 | `barnacle_update_available`, `barnacle_last_health_timestamp` | updates, liveness |
 
@@ -479,11 +482,14 @@ themselves logged as `[Barnacle:service]` events.
 | `process` | error | guard.sh | Program running from /tmp, /dev/shm or a deleted file; miner-like name |
 | `service-error` | error | barnacle.sh | clamd failed to start |
 | `integrity` | warning | guard.sh | Watched file or state changed since baseline |
-| `health` | warning | health.sh | Service down/restarted, stale signatures, low disk, missed scans |
+| `health` | warning | health.sh | Service down/restarted, stale signatures, low disk, missed scans, clock off, no internet |
 | `posture` | warning | posture.sh | Security check-up findings |
 | `login-failures` | warning | health.sh | Failed logins over `LOGIN_FAIL_THRESHOLD` in 15 min |
 | `update-failed` | warning | freshclam, sigs.sh | Signature download failed |
 | `update-available` | warning | health.sh | Newer Barnacle (or ClamAV) release |
+| `advisory-kev` | error | advisories.sh | Actively exploited QNAP vulnerability (CISA KEV) |
+| `advisory-critical` | error | advisories.sh | Critical QNAP CVE that mentions QTS or an installed app |
+| `advisory` | warning | advisories.sh | QNAP CVE or CERT/CC note that mentions QTS or an installed app |
 | `scan-error` | warning | scan | Scan could not finish |
 | `scan`, `sigs`, `integrity-ok`, `posture-ok`, `quarantine`, `service`, `test` | info | various | Routine events |
 

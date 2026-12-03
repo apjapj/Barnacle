@@ -48,6 +48,12 @@ raw_vars(){
     echo "login_failures_24h=$(cat $ST/loginfail.24h 2>/dev/null || echo 0)"
     echo "update_available=$(cat $ST/update.available 2>/dev/null)"
     echo "last_health=$(cat $ST/last 2>/dev/null || echo 0)"
+    echo "clock_offset_seconds=$(cat $ST/clock.offset 2>/dev/null || echo 0)"
+    echo "net_reachable=$(cat $ST/net.ok 2>/dev/null || echo 0)"
+    echo "net_targets=$(cat $ST/net.total 2>/dev/null || echo 0)"
+    echo "net_failing_runs=$(cat $ST/net.failcount 2>/dev/null || echo 0)"
+    echo "advisories_relevant=$(awk -F'|' -v c="$(date -d "@$(( $(now) - 90*86400 ))" '+%F')" '$1 >= c' $QPKG_ROOT/run/advisories/relevant 2>/dev/null | wc -l)"
+    echo "advisories_exploited=$(grep -c '|kev|' $QPKG_ROOT/run/advisories/relevant 2>/dev/null || echo 0)"
     echo "events_errors_24h=$(awk -v s="$(date -d "@$(( $(now) - 86400 ))" '+%F %T')" 'substr($0,1,19) > s && /\/(error|critical)\]/' $QPKG_ROOT/log/barnacle.log 2>/dev/null | wc -l)"
 }
 
@@ -101,6 +107,12 @@ metrics(){ # Prometheus text format
     m update_available "$( [ -n "$update_available" ] && echo 1 || echo 0)" "Newer release available"
     m errors_24h "$events_errors_24h" "Error/critical events in the last 24 h"
     m last_health_timestamp "$last_health" "Last health run"
+    m clock_offset_seconds "$clock_offset_seconds" "NAS clock minus internet time"
+    m net_reachable "$net_reachable" "Internet services reachable (of net_targets)"
+    m net_targets "$net_targets" "Internet services checked"
+    m net_failing_runs "$net_failing_runs" "Consecutive health runs with connectivity problems"
+    m advisories_relevant "$advisories_relevant" "QNAP advisories in the last 90 days that mention QTS or an installed app"
+    m advisories_exploited "$advisories_exploited" "Actively exploited QNAP vulnerabilities seen (CISA KEV)"
 }
 
 ha_state(){ # sensor.<entity> in Home Assistant via REST (attributes carry the details)
@@ -116,6 +128,46 @@ ha_state(){ # sensor.<entity> in Home Assistant via REST (attributes carry the d
     body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
     curl_cfg url "$HA_URL/api/states/sensor.barnacle_$h" header "Authorization: Bearer $HA_TOKEN" \
         | $R/bin/curl -K - -sS -m 20 -o /dev/null -H 'Content-Type: application/json' --data-raw "$body" 2>>$QPKG_ROOT/log/barnacle.log
+}
+
+connectivity_check(){ # can the NAS reach what Barnacle needs? (gateway, DNS, HTTPS)
+    [ "${CONNECTIVITY_CHECK:-yes}" = yes ] || return 0
+    gw=$(route -n 2>/dev/null | awk '$1=="0.0.0.0" && $4 ~ /G/ {print $2; exit}')
+    fail=""
+    [ -n "$gw" ] && ! ping -c 2 -W 3 "$gw" >/dev/null 2>&1 && fail="$fail gateway $gw not answering;"
+    nslookup "${CONNECTIVITY_DNS_NAME:-database.clamav.net}" >/dev/null 2>&1 || fail="$fail DNS lookup failed;"
+    ok=0; n=0
+    for u in ${CONNECTIVITY_URLS:-https://database.clamav.net/ https://github.com/ https://www.cisa.gov/}; do
+        n=$((n+1))
+        c=$($R/bin/curl -sS -o /dev/null -m 15 -w '%{http_code}' --proto =https -I "$u" 2>/dev/null)
+        case $c in 2??|3??|403|404|405) ok=$((ok+1));; *) fail="$fail $u unreachable ($c);";; esac
+    done
+    echo "$ok" > "$ST/net.ok"; echo "$n" > "$ST/net.total"
+    # warn only after two failing runs in a row (one blip is normal)
+    if [ -n "$fail" ]; then
+        c=$(( $(cat "$ST/net.failcount" 2>/dev/null || echo 0) + 1 )); echo $c > "$ST/net.failcount"
+        [ $c -ge 2 ] && net_issue="internet connectivity problem:$fail"
+    else
+        rm -f "$ST/net.failcount"
+    fi
+    return 0
+}
+
+clock_check(){ # compare the clock with the Date header of a well-known HTTPS server (hourly)
+    [ "${CLOCK_CHECK:-yes}" = yes ] || return 0
+    [ $(( $(now) - $(stat -c %Y "$ST/clock.checked" 2>/dev/null || echo 0) )) -lt 3600 ] && return 0
+    touch "$ST/clock.checked"
+    d=$($R/bin/curl -sSI -m 20 --proto =https "${CLOCK_CHECK_URL:-https://www.cloudflare.com/}" 2>/dev/null | tr -d '\r' | sed -n 's/^[Dd]ate: //p' | head -1)
+    [ -n "$d" ] || return 0
+    # "Wed, 03 Dec 2026 16:50:00 GMT" -> epoch (BusyBox date needs a numeric form)
+    set -- $d
+    case $3 in Jan) mo=01;; Feb) mo=02;; Mar) mo=03;; Apr) mo=04;; May) mo=05;; Jun) mo=06;; Jul) mo=07;;
+                Aug) mo=08;; Sep) mo=09;; Oct) mo=10;; Nov) mo=11;; Dec) mo=12;; *) return 0;; esac
+    remote=$(TZ=UTC date -d "$4-$mo-$2 $5" +%s 2>/dev/null) || return 0
+    off=$(( $(now) - remote )); abs=${off#-}
+    echo "$off" > "$ST/clock.offset"
+    [ "$abs" -gt "${CLOCK_MAX_OFFSET:-120}" ] && clock_issue="the clock is off by ${off}s (check Control Panel > System > Time, NTP)"
+    return 0
 }
 
 update_check(){ # once a day
@@ -182,14 +234,19 @@ run(){
         i=$(newest "$QPKG_ROOT/log/integrity-*.log"); [ -n "$i" ] && [ "$(age_days "$i")" -gt 2 ] && issues="$issues the integrity check has not run for 2 days;"
     fi
     pid_alive $QPKG_ROOT/run/scan.lock/pid || rm -rf $QPKG_ROOT/run/scan.lock 2>/dev/null
+    clock_issue=""; net_issue=""
     login_failures
+    connectivity_check
+    clock_check
     update_check
     $R/guard.sh self-check >/dev/null 2>&1   # Barnacle's own files, every 15 minutes
     metrics > "$QPKG_ROOT/run/metrics.prom.tmp" && mv "$QPKG_ROOT/run/metrics.prom.tmp" "$QPKG_ROOT/run/metrics.prom"
-    [ -n "${PUSHGATEWAY_URL:-}" ] && $R/bin/curl -sS -m 20 --data-binary @"$QPKG_ROOT/run/metrics.prom" \
-        "$PUSHGATEWAY_URL/metrics/job/barnacle/instance/$(hostname)" >/dev/null 2>&1
+    [ -n "${PUSHGATEWAY_URL:-}" ] && curl_cfg url "$PUSHGATEWAY_URL/metrics/job/barnacle/instance/$(hostname)" \
+        | $R/bin/curl -K - -sS -m 20 --data-binary @"$QPKG_ROOT/run/metrics.prom" >/dev/null 2>&1
     ha_state
     now > "$ST/last"
+    [ -n "$clock_issue" ] && issues="$issues $clock_issue;"
+    [ -n "$net_issue" ] && issues="$issues $net_issue"
     if [ -n "$issues" ]; then
         alert health "${issues% ;}"; heartbeat health fail "$issues"
     else

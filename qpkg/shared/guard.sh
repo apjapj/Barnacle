@@ -76,7 +76,8 @@ process_check(){ # live checks, reported as errors
 # web pages, binaries and settings run as root, so they get a fingerprint list of their own.
 self_files(){
     for f in "$QPKG_ROOT"/*.sh "$QPKG_ROOT"/VERSION "$QPKG_ROOT"/BARNACLE_VERSION "$QPKG_ROOT"/bin/_wrapper \
-             "$QPKG_ROOT"/libexec/* "$QPKG_ROOT"/lib/* "$QPKG_ROOT"/web/* "$QPKG_ROOT"/defaults/* "$QPKG_ROOT"/etc/*.conf; do
+             "$QPKG_ROOT"/libexec/* "$QPKG_ROOT"/lib/* "$QPKG_ROOT"/web/* "$QPKG_ROOT"/defaults/* "$QPKG_ROOT"/etc/*.conf \
+             "$QPKG_ROOT"/etc/ca-certificates.crt "$QPKG_ROOT"/etc/certs/*; do
         [ -f "$f" ] && [ ! -L "$f" ] && echo "$f"
     done
 }

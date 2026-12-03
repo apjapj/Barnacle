@@ -23,9 +23,12 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
   delete/rename burst detection, optional automatic stop of file sharing.
 - **Integrity watchdog**: AIDE plus QNAP-specific checks (`autorun.sh`, crontab, apps, users,
   listening ports, UPnP, CGI files), modelled on what QNAP Malware Remover checks.
-- **Weekly security check-up** of QTS settings (UPnP, myQNAPcloud, SSH, SMB 1, admin account, ...).
+- **Weekly security check-up** of QTS settings (UPnP, myQNAPcloud, SSH, SMB 1, admin account, NTP, ...).
+- **Security advisories**: daily check of CISA's Known Exploited Vulnerabilities, QNAP's own CVEs
+  (via NVD) and CERT/CC notes, with alerts for items that mention QTS or an app installed on the NAS.
 - **Self-monitoring**: restarts its own services, warns about stale signatures, missed scans,
-  low disk and failed-login bursts.
+  low disk, failed-login bursts, a wrong clock and lost internet connectivity, and checks
+  its own files for tampering.
 - **Alerts and monitoring**: QTS event log with per-category levels, ntfy, Mattermost, e-mail,
   Home Assistant, webhooks, healthchecks.io / Uptime Kuma, Prometheus, syslog, VirusTotal
   hash lookups, daily digest. See [docs/integrations.md](docs/integrations.md).
@@ -214,6 +217,7 @@ email or push for only those.
 /opt/barnacle/barnacle.sh health            # health checks + summary now
 /opt/barnacle/barnacle.sh posture           # security check-up now
 /opt/barnacle/barnacle.sh quarantine list   # release <id> | delete <id>
+/opt/barnacle/barnacle.sh advisories        # QNAP security advisories relevant to this NAS
 clamdscan --fdpass /some/file
 ```
 
@@ -229,9 +233,12 @@ Some limits come from QTS itself and are worth knowing:
 - **Keep `SCAN_ACTION="report"` (the default).** With `move`, ClamAV moves detected files into
   quarantine by path. Someone who can write to a share could swap a folder for a link between
   the detection and the move, and get a different file moved. Report-only avoids that.
-- **`CANARY_ACTION="stop-sharing"`** stops SMB, AFP, NFS and FTP only when two different kinds
-  of ransomware evidence appear within 30 minutes (canary changed, ransom-note names, a
-  delete/rename burst from one client). One kind alone raises the alert but leaves sharing on.
+- **`CANARY_ACTION="stop-sharing"`** stops SMB, AFP, NFS and FTP only when a client's
+  delete/rename burst (from the QTS connection log) is seen together with another kind of
+  ransomware evidence (a changed canary, or new ransom-note names) within 30 minutes. Anything
+  less raises the alert but leaves sharing on, so one user cannot switch sharing off for everyone.
+- **Quarantine restore** puts a file back only into the same scanned share it came from, checked
+  again at restore time; files whose origin cannot be established safely must be restored by hand.
 - **Status data is protected.** The status page needs a QTS administrator login; `metrics.cgi`
   and `status.cgi` need the `METRICS_TOKEN` generated at install (or an administrator login).
   QTS's web server does not pass the `Authorization` header to apps, so the token goes in the
@@ -244,6 +251,27 @@ Some limits come from QTS itself and are worth knowing:
 
 Report security problems privately via GitHub's "Report a vulnerability" (Security tab) rather
 than in a public issue.
+
+## Security advisories
+
+`advisories.sh` runs daily (`ADVISORY_SCHEDULE`, default 06:20) and reads three public sources,
+no API keys needed:
+
+| Source | What | Alert |
+|---|---|---|
+| CISA Known Exploited Vulnerabilities | QNAP flaws that are actively exploited | error |
+| NVD, CVEs published by QNAP | advisories that mention QTS or an app installed on this NAS | warning (error if critical) |
+| CERT/CC Vulnerability Notes | notes that mention QNAP or QTS | warning |
+
+The first run records everything already published and sends one summary. Matching is by
+name, so an alert means "this mentions something you run, check whether it applies to your
+version". On QTS 4.x many QTS issues have no fix for older models: keep the NAS off the internet.
+QNAP's advisory web page itself is protected against automated access and is not scraped.
+
+```sh
+/opt/barnacle/barnacle.sh advisories          # list the relevant items
+/opt/barnacle/barnacle.sh advisories check    # fetch now
+```
 
 ## Choosing what to scan
 

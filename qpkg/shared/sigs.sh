@@ -8,6 +8,11 @@ DB=$R/db
 . $R/lib.sh
 [ -f "$LIST" ] || { echo "no $LIST"; exit 0; }
 mkdir -p "$CACHE" "$R/tmp"
+# one run at a time (cron and the status page button)
+L=$QPKG_ROOT/run/sigs.lock
+[ -d "$L" ] && [ $(( $(date +%s) - $(stat -c %Y "$L") )) -gt 3600 ] && rmdir "$L" 2>/dev/null
+mkdir "$L" 2>/dev/null || { echo "extra signature update already running"; exit 0; }
+trap 'rmdir "$L" 2>/dev/null' EXIT
 changed=0; failed=""
 empty=$R/tmp/sigs-empty.$$; echo test > "$empty"
 MAX=${EXTRA_SIGS_MAX_BYTES:-200000000}   # per file, also caps what is unpacked from a zip
@@ -17,7 +22,7 @@ grep -vE '^\s*(#|$)' "$LIST" | while read -r name url opt1 opt2; do
     for o in $opt1 $opt2; do case $o in sha256=*) pin=${o#sha256=};; *) member=$o;; esac; done
     case $name in ''|.*|*[!A-Za-z0-9._-]*) echo "skip bad name $name"; continue;; esac
     case $name in
-        *.yar|*.yara|*.ndb|*.hdb|*.hsb|*.ldb|*.cdb|*.mdb|*.msb|*.ftm|*.cbc|*.pdb|*.gdb|*.wdb|*.idb) ;;
+        *.yar|*.yara|*.ndb|*.hdb|*.hsb|*.ldb|*.cdb|*.mdb|*.msb|*.ftm|*.pdb|*.gdb|*.wdb|*.idb) ;;
         *.ign|*.ign2|*.fp|*.sfp)
             # allow-lists can silence any detection, including the official ones
             if [ "${EXTRA_SIGS_ALLOW_WHITELISTS:-no}" != yes ]; then

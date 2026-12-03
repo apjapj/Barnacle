@@ -80,12 +80,25 @@ $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$upd
 <tr><td>Canaries</td><td>$canary_files files, $( [ "$canary_tripped" = 1 ] && badge bad TRIPPED || badge ok armed)</td></tr>
 <tr><td>QTS settings check-up</td><td>$( [ "$posture_findings" -gt 0 ] && badge warn "$posture_findings findings" || badge ok "$posture_findings")</td></tr>
 <tr><td>Failed logins 24 h</td><td>$login_failures_24h</td></tr>
+<tr><td>Internet</td><td>$( [ "${net_failing_runs:-0}" -ge 2 ] && badge bad "problem" || badge ok "${net_reachable:-0}/${net_targets:-0} reachable")</td></tr>
+<tr><td>Clock vs internet</td><td>$( [ "${clock_offset_seconds#-}" -gt 120 ] && badge warn "${clock_offset_seconds}s off" || echo "${clock_offset_seconds}s")</td></tr>
+<tr><td>QNAP advisories (90 d)</td><td>$( [ "${advisories_exploited:-0}" -gt 0 ] && badge bad "$advisories_exploited exploited" ) $( [ "${advisories_relevant:-0}" -gt 0 ] && badge warn "$advisories_relevant relevant" || badge ok none)</td></tr>
 </table><p>$(btn integrity 'Check system files' '' 'Integrity watchdog: compare system files, crontab, autorun.sh, apps, users and open ports with the baseline (takes a few seconds)') $(btn accept 'Accept changes as normal' '' 'Record the current state as the new baseline, after a firmware or app update or a change you made yourself') $(btn posture 'Check QTS settings' '' 'Security check-up: look for risky QTS settings such as UPnP, SMB 1, Telnet or the default admin account')</p></div>
 </div>
 H
 i=$(ls -1t $QPKG_ROOT/log/integrity-*.log 2>/dev/null | head -1)
 if [ -n "$i" ] && [ $(( integrity_changes + integrity_state_changes )) -gt 0 ]; then
     echo "<div class=card style='margin-top:12px'><h2>Integrity changes</h2><pre>$( { sed -n '/== State differences/,/== File changes/p' "$i" | grep -E '^[<>]|^[0-9]'; grep -E '^[fdl][^:]*: /' "$i"; } | head -60 | html)</pre></div>"
+fi
+A=$QPKG_ROOT/run/advisories/relevant
+if [ -s "$A" ]; then
+    echo "<div class=card style='margin-top:12px'><h2>QNAP security advisories that mention QTS or an installed app</h2><table>"
+    sort -r "$A" | head -12 | while IFS='|' read -r d src id sev sum; do
+        case $id in CVE-*) u="https://nvd.nist.gov/vuln/detail/$id";; VU#*) u="https://kb.cert.org/vuls/id/${id#VU#}/";; *) u="";; esac
+        case $sev in EXPLOITED|CRITICAL) b=$(badge bad "$sev");; HIGH) b=$(badge warn "$sev");; *) b="$(echo "$sev" | html)";; esac
+        echo "<tr><td>$(echo "$d" | html)<br><a href='$(echo "$u" | html)' target=_blank rel=noopener style='color:inherit'>$(echo "$id" | html)</a> $b</td><td><small>$(echo "$sum" | html)</small></td></tr>"
+    done
+    echo "</table><p><small>Matching is by name: check whether each item applies to your model and version. Sources: CISA KEV, NVD (CVEs published by QNAP), CERT/CC.</small></p></div>"
 fi
 p=$(ls -1t $QPKG_ROOT/log/posture-*.log 2>/dev/null | head -1)
 [ -n "$p" ] && [ "$posture_findings" -gt 0 ] && echo "<div class=card style='margin-top:12px'><h2>QTS settings check-up</h2><pre>$(sed 1d "$p" | html)</pre></div>"
@@ -94,7 +107,7 @@ if ls -d $QPKG_ROOT/quarantine/.meta/*/ >/dev/null 2>&1; then
     for m in $QPKG_ROOT/quarantine/.meta/*/; do
         m=${m%/}; id=${m##*/}
         case $id in *[!0-9a-f]*) continue;; esac
-        echo "<tr><td>$(sed 's/[[:cntrl:]]/?/g' "$m/orig" | html)<br><small>$( { cat "$m/sig"; printf ', '; cat "$m/date"; } | html)</small></td><td>$(btn release Restore "$id" 'Move the file back to where it was found') $(btn delete Delete "$id" 'Delete the quarantined file permanently')</td></tr>"
+        echo "<tr><td>$( [ -s "$m/orig" ] && sed 's/[[:cntrl:]]/?/g' "$m/orig" | html || echo "(origin unknown) $(html < "$m/qname")")<br><small>$( { cat "$m/sig"; printf ', '; cat "$m/date"; } | html)</small></td><td>$(btn release Restore "$id" 'Move the file back to where it was found') $(btn delete Delete "$id" 'Delete the quarantined file permanently')</td></tr>"
     done
     echo "</table></div>"
 fi

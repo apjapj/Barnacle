@@ -27,6 +27,15 @@ minp=$(/sbin/getcfg global 'server min protocol' -d NT1 -f /etc/config/smb.conf)
 case $minp in NT1|LANMAN*|CORE*) ign smb1 || add smb1 "SMB 1 is allowed (min protocol $minp); WannaCry-style attacks use it. Set the minimum to SMB 2.";; esac
 [ "$(/sbin/getcfg FTP Enable -d FALSE)" = TRUE ] && ! ign ftp && add ftp "The FTP server is enabled."
 [ "$(/sbin/getcfg QWEB Enable -d 0)" = 1 ] && ! ign web && add web "The Web Server (QWeb) is enabled; keep it off the internet."
+[ "$(/sbin/getcfg NTP 'USE NTP Server' -d FALSE)" = TRUE ] || { ign ntp || add ntp "Time synchronisation (NTP) is off. A wrong clock breaks certificate checks, logs and schedules."; }
+off=$(cat $ST/clock.offset 2>/dev/null || echo 0); [ "${off#-}" -gt "${CLOCK_MAX_OFFSET:-120}" ] && ! ign clock && add clock "The clock is ${off}s off from internet time."
+# security advisories (advisories.sh): QNAP items of the last 90 days that mention QTS or an installed app
+A=$QPKG_ROOT/run/advisories/relevant
+if [ -s "$A" ] && ! ign advisories; then
+    c=$(date -d "@$(( $(now) - 90*86400 ))" '+%F')
+    k=$(awk -F'|' -v c="$c" '$1 >= c && $2=="kev"' "$A" | wc -l); a=$(awk -F'|' -v c="$c" '$1 >= c' "$A" | wc -l)
+    [ "$a" -gt 0 ] && add advisories "$a QNAP security advisor$( [ "$a" = 1 ] && echo y || echo ies) in the last 90 days mention QTS or an installed app$( [ "$k" -gt 0 ] && echo " ($k actively exploited)"); see /opt/barnacle/barnacle.sh advisories"
+fi
 fails=$(cat $ST/loginfail.24h 2>/dev/null || echo 0)
 week=$(date -d "@$(( $(now) - 604800 ))" '+%F,%T')
 top=$(conn_log_tool -q -v -s 1 -l 0 -o 50000 2>/dev/null | awk -F, -v a="$week" 'NR>2 && $10==9 && ($3 "," $4) >= a {ip[$6]++; t++} END{for (k in ip) if (ip[k] >= 5) printf "%s x%d, ", k, ip[k]; print "|" t+0}')
