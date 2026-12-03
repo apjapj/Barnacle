@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Build Barnacle (ClamAV + tools for QTS) and package it as a QPKG.
-# Usage: QNAP_HOST=admin@my-nas.lan ./make-qpkg.sh [clamav-version]   (default: newest on clamav.net)
+# Usage: QNAP_HOST=admin@my-nas.example.com ./make-qpkg.sh [clamav-version]   (default: newest on clamav.net)
 # Needs Docker on the build machine and SSH access to a QNAP with QDK installed (it provides qbuild).
 # The Barnacle version comes from the BARNACLE_VERSION file.
 set -euo pipefail
 cd "$(dirname "$0")"
-HOST=${QNAP_HOST:?set QNAP_HOST, e.g. QNAP_HOST=admin@my-nas.lan}
+HOST=${QNAP_HOST:?set QNAP_HOST, e.g. QNAP_HOST=admin@my-nas.example.com}
 WORKDIR=${QNAP_WORKDIR:-/share/CACHEDEV1_DATA/barnacle-build}
 V=${1:-$(curl -sSL -A Mozilla/5.0 https://www.clamav.net/downloads | grep -oE 'clamav-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz' | sed 's/clamav-//;s/\.tar\.gz//' | sort -uV | tail -1)}
 BV=$(cat BARNACLE_VERSION)
