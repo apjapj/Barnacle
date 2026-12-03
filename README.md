@@ -268,9 +268,9 @@ mail gateways and appliances, and the signature updates you publish every day ke
 systems safer. Keeping ClamAV open, portable and up to date, release after release, is what made
 it possible to give older QNAP machines a current engine again. Thank you!
 
-If Barnacle helps you, please consider supporting ClamAV too: report false positives and missed
-detections through [their submission pages](https://www.clamav.net/reports/fp), and contribute
-on [GitHub](https://github.com/Cisco-Talos/clamav).
+If Barnacle helps you, please consider supporting ClamAV too: report missed detections and
+false positives through the [ClamAV reporting pages](https://www.clamav.net/reports/malware),
+and contribute on [GitHub](https://github.com/Cisco-Talos/clamav).
 
 ## Licence
 
