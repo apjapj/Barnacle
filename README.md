@@ -35,7 +35,10 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
 - **Disk health**: SMART values of every disk (reallocated, pending and offline sectors, CRC
   errors, temperature), weekly short and staggered monthly long self-tests, and the RAID state,
   with alerts when a disk gets worse or an array degrades or rebuilds, and temperature and error
-  graphs per disk (1 to 90 days) on the status page. Disks in standby are not woken.
+  graphs per disk (1 to 90 days) on the status page. Disks in standby are not woken. Each disk
+  shows its bay number and serial, so you pull the right one.
+- **UPS**: battery charge, runtime, load and mains voltage of the UPS QTS uses, with alerts on
+  power cuts, low battery, "replace battery" and short runtime.
 - **Internet exposure check**: connections from the internet, router UPnP port forwards to the NAS,
   router UPnP itself, and (opt-in) Shodan's record of open ports. QNAP's advice is to keep the NAS
   off the internet; this tells you whether it is.
@@ -108,6 +111,7 @@ compiled into ClamAV.
 | `exposure.sh` (cron, daily 06:40; sampling every 15 min) | Internet exposure check |
 | `yarascan.sh` (cron, every 6 hours; after scheduled scans) | YARA with the full rule set |
 | `diskhealth.sh` (cron, hourly; self-tests Saturday 03:00 and nightly 01:30) | Disk health: SMART, self-tests, RAID |
+| `ups.sh` (cron, every minute) | UPS state: power cuts, battery, runtime |
 | `notify.sh` | ntfy, Mattermost, e-mail, Home Assistant, webhook; dedupe, quiet hours, daily digest |
 | Status page | App Center → Open, or `/cgi-bin/qpkg/Barnacle/index.cgi` (QTS admin login), plus `metrics.cgi` and `status.cgi` |
 | `/usr/bin/clamscan`, `clamdscan`, `freshclam`, ... | Symlinks to the wrappers, recreated at each start |
@@ -254,6 +258,7 @@ email or push for only those.
 /opt/barnacle/barnacle.sh exposure          # is the NAS reachable from the internet? (report)
 /opt/barnacle/barnacle.sh yara              # YARA matches (yara check / yara full [paths] to scan now)
 /opt/barnacle/barnacle.sh disks             # disk health table and RAID state
+/opt/barnacle/barnacle.sh ups               # UPS battery, runtime and load
 /opt/barnacle/barnacle.sh disks test short  # start a short self-test on every disk
 clamdscan --fdpass /some/file
 ```
@@ -366,6 +371,19 @@ counts. Prometheus users get the same per-disk values as metrics.
 The status page shows a row per disk (health, temperature, age, sector counts, last self-test)
 and the arrays. `smartctl` is also linked to `/usr/bin/smartctl` for your own use; SATA disks on
 QNAP controllers need `-d sat`.
+
+Each disk shows its **bay** (from QTS's `/etc/enclosure_*.conf`; disks in an expansion unit show
+as `expansion N bay M`) and its serial, which is printed on the disk label. The kernel name
+(`sda`) does not follow the bay order, so replace by bay and check the serial.
+
+## UPS
+
+`ups.sh` reads the UPS that QTS is set up for (Control Panel > Hardware > Power > UPS), every
+minute, with NUT's `upsc`: the same source QTS uses, for USB UPSes and for a NAS that is a
+network UPS client. It alerts when the NAS goes on battery and when power comes back, when the
+battery is low, when the UPS asks for a battery replacement (repeated weekly while it lasts), on
+overload, and when a full battery lasts less than `UPS_RUNTIME_MIN` minutes (default 5). QTS still
+decides when to shut down. `barnacle.sh ups` prints the readings; the status page has a UPS card.
 
 ## Internet exposure
 

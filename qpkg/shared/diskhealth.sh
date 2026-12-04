@@ -94,7 +94,7 @@ compare(){ # dev new-file
     case $ser in *[!A-Za-z0-9._-]*) ser=$(echo "$ser" | tr -cd 'A-Za-z0-9._-');; esac
     old=$D/disk-$ser.last
     tail4=$ser; [ ${#ser} -gt 4 ] && tail4=${ser#${ser%????}}
-    id="$dev ($(get model "$nf"), serial ending $tail4)"
+    b=$(bay "$dev"); id="$dev${b:+ in $b} ($(get model "$nf"), serial ending $tail4)"
     # an incomplete reading (no attribute table / power-on hours) must not replace the baseline
     grep -q '^hours=' "$nf" || return 0
     max=${DISK_TEMP_MAX:-50}; case $dev in nvme*) max=${DISK_TEMP_MAX_NVME:-70};; esac
@@ -223,11 +223,11 @@ test_start(){
 }
 
 status(){
-    printf '%-6s %-24s %-9s %5s %7s %8s %8s %8s %4s  %s\n' disk model health temp hours realloc pending offline crc "last self-test"
+    printf '%-6s %-7s %-24s %-9s %5s %7s %8s %8s %8s %4s  %s\n' disk bay model health temp hours realloc pending offline crc "last self-test"
     while IFS='|' read -r dev ser s; do
         f=$D/$dev.reading
         case $s in standby) printf '%-6s %s\n' "$dev" "(in standby, read later)"; continue;; nosmart) printf '%-6s %s\n' "$dev" "(no SMART)"; continue;; esac
-        printf '%-6s %-24s %-9s %5s %7s %8s %8s %8s %4s  %s\n' "$dev" "$(get model "$f" | cut -c1-24)" "$(get health "$f")" "$(get temp "$f")" \
+        printf '%-6s %-7s %-24s %-9s %5s %7s %8s %8s %8s %4s  %s\n' "$dev" "$(bay "$dev" | sed 's/^bay //')" "$(get model "$f" | cut -c1-24)" "$(get health "$f")" "$(get temp "$f")" \
             "$(get hours "$f")" "$(get realloc "$f")" "$(get pending "$f")" "$(get offline "$f")" "$(get crc "$f")" "$(get test_type "$f") $(get test_result "$f")"
     done < "$D/current" 2>/dev/null
     echo
@@ -292,9 +292,17 @@ svg(){
     }' "$D/history" 2>/dev/null
 }
 
+# physical bay of a disk: QTS records it in /etc/enclosure_*.conf (port_id of the PhysicalDisk
+# whose pd_sys_name is /dev/sdX). Enclosure 0 is the NAS itself; others are expansion units.
+bays(){ for f in /etc/enclosure_*.conf; do [ -f "$f" ] || continue; e=${f##*enclosure_}; e=${e%.conf}
+    awk -v e="$e" -F' = ' '/^\[PhysicalDisk/{p=""} $1=="port_id"{p=$2} $1=="pd_sys_name" && p!=""{d=$2; sub(/.*\//,"",d); print d "|" (e==0 ? "bay " p : "expansion " e " bay " p)}' "$f"
+done 2>/dev/null; }
+bay(){ bays | awk -F'|' -v d="$1" '$1==d{print $2; exit}'; }
+
 case "$1" in
     svg) shift; svg "$@";;
     summary) summary;;
+    bays) bays;;
     check) check;;
     test) test_start "$2";;
     status) [ -f "$D/current" ] || check >/dev/null; status;;

@@ -15,6 +15,7 @@
 #   advisories [check|list|components]  security advisories (CISA KEV, NVD, CERT/CC, QNAP) and QTS's components
 #   yara [check|full [paths]|hits|compile]   YARA scan with the full rule set
 #   disks [status|check|test short|test long]  disk health (SMART, self-tests, RAID)
+#   ups [status|check]                         UPS battery, runtime, load and power cuts
 #   exposure [check|report]     is the NAS reachable from the internet? (connections, router UPnP, lookup)
 CONF=/etc/config/qpkg.conf
 QPKG_NAME=Barnacle
@@ -36,6 +37,7 @@ load_settings(){
     : "${POSTURE_SCHEDULE=0 7 * * 1}" "${DIGEST_SCHEDULE=30 7 * * *}" "${DIGEST=daily}"
     : "${ADVISORY_SCHEDULE=20 6 * * *}" "${EXPOSURE_SCHEDULE=40 6 * * *}"
     : "${YARA_SCHEDULE=20 */6 * * *}" "${YARA_WITH_SCAN=yes}"
+    : "${UPS_SCHEDULE=* * * * *}"
     : "${DISK_SCHEDULE=7 * * * *}" "${DISK_SHORT_TEST=0 3 * * 6}" "${DISK_LONG_TEST=30 1 * * *}"
 }
 
@@ -110,6 +112,8 @@ cron_set(){
         echo "$DISK_SHORT_TEST $R/diskhealth.sh test short >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$DISK_SCHEDULE" ] && [ -n "$DISK_LONG_TEST" ] && \
         echo "$DISK_LONG_TEST $R/diskhealth.sh test long >/dev/null 2>&1 $TAG" >> $CT
+    [ -n "$UPS_SCHEDULE" ] && \
+        echo "$UPS_SCHEDULE $R/ups.sh check >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$EXPOSURE_SCHEDULE" ] && \
         echo "$EXPOSURE_SCHEDULE $R/exposure.sh check >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$POSTURE_SCHEDULE" ] && \
@@ -157,6 +161,7 @@ start(){
         $R/bin/clamd || alert service-error "clamd failed to start, see $R/log/clamd.log"
     fi
     [ -n "$DISK_SCHEDULE" ] && ( $R/diskhealth.sh check >/dev/null 2>&1 & )
+    [ -n "$UPS_SCHEDULE" ] && ( $R/ups.sh check >/dev/null 2>&1 & )
     ( $R/yarascan.sh compile >/dev/null 2>&1 & )
     cron_set
     [ -f "$QPKG_ROOT/integrity/aide.db.gz" ] || [ -z "$INTEGRITY_SCHEDULE" ] || $R/guard.sh accept >/dev/null
@@ -359,10 +364,11 @@ case "$1" in
     exposure) shift; load_settings; $R/exposure.sh "${1:-check}";;
     disks) shift; load_settings; $R/diskhealth.sh "${@:-status}";;
     yara) shift; load_settings; $R/yarascan.sh "${@:-hits}";;
+    ups) shift; load_settings; $R/ups.sh "${1:-status}";;
     notify) shift; $R/notify.sh "${@:-test}";;
     canary) shift; $R/canary.sh "${1:-status}";;
     health) $R/health.sh run; $R/health.sh summary;;
     posture) $R/posture.sh;;
     quarantine) shift; quarantine "$@";;
-    *) echo "Usage: $0 {start|stop|restart|status|update|sigs|integrity [check|accept]|scan [--monthly|paths]|notify test|digest|canary ...|health|posture|exposure [check|report]|disks [status|check|test short|long]|yara [check|full|hits|compile]|advisories [check|list|components]|quarantine ...|event category msg}"; exit 1;;
+    *) echo "Usage: $0 {start|stop|restart|status|update|sigs|integrity [check|accept]|scan [--monthly|paths]|notify test|digest|canary ...|health|posture|exposure [check|report]|disks [status|check|test short|long]|yara [check|full|hits|compile]|ups [status|check]|advisories [check|list|components]|quarantine ...|event category msg}"; exit 1;;
 esac

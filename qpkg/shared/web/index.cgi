@@ -8,22 +8,26 @@ if ! qts_admin "$SID"; then
     echo "<html><body style='font-family:sans-serif'><h3>Barnacle</h3><p>Please sign in to QTS as an administrator, then open this page from App Center.</p></body></html>"
     exit 0
 fi
+# background jobs started here leave run/ui/<action>.pid so their button greys out until they finish
+UI=$QPKG_ROOT/run/ui
+busy(){ case $1 in scan) pid_alive $QPKG_ROOT/run/scan.lock/pid;; *) pid_alive "$UI/$1.pid";; esac; }
+launch(){ n=$1; shift; mkdir -p "$UI"; ( sh -c 'echo $$ > "$0"; exec "$@"' "$UI/$n.pid" "$@" >/dev/null 2>&1 & ); }
 msg=""
 if [ "${REQUEST_METHOD:-GET}" = POST ]; then
     body=$(head -c "${CONTENT_LENGTH:-0}")
     a=$(param action "$body"); arg=$(param arg "$body" | tr -cd '0-9a-f' | cut -c1-32)
     if [ "$(param csrf "$body")" != "$(csrf_token "$SID")" ]; then msg="Request refused (form expired, please reload the page)."
+    elif busy "$a"; then msg="That is still running from an earlier press; the button comes back when it finishes."
     else case $a in
-        scan)        if pid_alive $QPKG_ROOT/run/scan.lock/pid; then msg="A scan is already running."
-                     else ( $R/barnacle.sh scan >/dev/null 2>&1 & ); msg="Weekly-tier scan started."; fi;;
-        sigs)        ( $R/sigs.sh >/dev/null 2>&1 & ); msg="Extra signature update started.";;
-        update)      ( $R/bin/freshclam --stdout --foreground >/dev/null 2>&1 & ); msg="Signature update started.";;
+        scan)        launch scan $R/barnacle.sh scan; msg="Weekly-tier scan started.";;
+        sigs)        launch sigs $R/sigs.sh; msg="Extra signature update started.";;
+        update)      launch update $R/bin/freshclam --stdout --foreground; msg="Signature update started.";;
         integrity)   $R/guard.sh check >/dev/null 2>&1; msg="Integrity check done.";;
         accept)      $R/guard.sh accept >/dev/null 2>&1; msg="Current state recorded as the integrity baseline.";;
         acceptupdate) $R/guard.sh check >/dev/null 2>&1; $R/guard.sh accept >/dev/null 2>&1; msg="Changes from the Barnacle update accepted; the integrity baseline is renewed.";;
         posture)     $R/posture.sh >/dev/null 2>&1; msg="Security check-up done.";;
         disks)       $R/diskhealth.sh check >/dev/null 2>&1; msg="Disk check done.";;
-        yara)        ( $R/yarascan.sh check >/dev/null 2>&1 & ); msg="YARA check started (new and changed files); results appear here when it finishes.";;
+        yara)        launch yara $R/yarascan.sh check; msg="YARA check started (new and changed files); results appear here when it finishes.";;
         disktest)    $R/diskhealth.sh test short >/dev/null 2>&1; msg="Short self-test started on all disks; results in a few minutes.";;
         exposure)    $R/exposure.sh check >/dev/null 2>&1; $R/posture.sh >/dev/null 2>&1; msg="Internet exposure check done.";;
         rearm)       $R/canary.sh rearm >/dev/null 2>&1; msg="Canaries re-armed.";;
@@ -46,7 +50,8 @@ ts(){ [ "${1:-0}" -gt 0 ] 2>/dev/null && date -d "@$1" '+%F %H:%M' || echo never
 badge(){ case $1 in ok) c=ok;; warn) c=warn;; *) c=bad;; esac; echo "<span class='b $c'>$2</span>"; }
 # btn <action> <label> [arg] [tooltip]
 CSRF=$(csrf_token "$SID")
-btn(){ echo "<form method=post style='display:inline'><input type=hidden name=csrf value='$CSRF'><input type=hidden name=action value='$1'><input type=hidden name=arg value='$(echo "${3:-}" | html)'><button title='$(echo "${4:-}" | html)'>$2</button></form>"; }
+btn(){ if busy "$1"; then echo "<button disabled title='Still running; this comes back when it finishes (reload the page)'>$2 &ndash; running&hellip;</button>"; return; fi
+    echo "<form method=post style='display:inline'><input type=hidden name=csrf value='$CSRF'><input type=hidden name=action value='$1'><input type=hidden name=arg value='$(echo "${3:-}" | html)'><button title='$(echo "${4:-}" | html)'>$2</button></form>"; }
 printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n'; security_headers; printf '\r\n'
 cat <<H
 <!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Barnacle – $(hostname)</title>
@@ -64,7 +69,7 @@ table.list td{padding:6px 12px 6px 0;border-top:1px solid var(--line)} table.lis
 .b{white-space:nowrap;margin:1px 4px 1px 0}
 .card p{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0} .card p form{display:block} button{margin:0}
 .b{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;color:#fff}.ok{background:var(--ok)}.warn{background:var(--warn)}.bad{background:var(--bad)}
-button{font:inherit;padding:4px 10px;margin:2px 4px 2px 0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
+button{font:inherit;padding:4px 10px;margin:2px 4px 2px 0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer} button:disabled{opacity:.5;cursor:not-allowed}
 pre{white-space:pre-wrap;font-size:12px;max-height:320px;overflow:auto;margin:0}.msg{padding:8px 12px;border-radius:6px;background:var(--card);border-left:4px solid var(--ok);margin-bottom:12px}
 </style></head><body><main>
 <h1>Barnacle on $(hostname) <small style="color:var(--mut);font-weight:normal">$barnacle_version · ClamAV $version</small></h1>
@@ -105,6 +110,7 @@ $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$upd
 <tr><td>Internet exposure</td><td>$(case $exposure_status in (1) badge bad "reachable from the internet";; (0) badge ok "no sign";; (*) echo "not checked yet";; esac)$( [ "$router_upnp" = 1 ] && echo " $(badge warn "router UPnP on")")</td></tr>
 <tr><td>YARA</td><td>$( [ "${yara_rules:-0}" -gt 0 ] && echo "$yara_rules rules, " )$( [ "${yara_hits_30d:-0}" -gt 0 ] && badge warn "$yara_hits_30d matches (30 d)" || badge ok "no matches")$( [ "${yara_last:-0}" -gt 0 ] && echo " <small style='color:var(--mut)'>checked $(ts $yara_last)</small>")</td></tr>
 <tr><td>Disks</td><td>$( if [ "${disks_total:-0}" -eq 0 ]; then echo "not checked yet"; elif [ "$disks_failing" -gt 0 ]; then badge bad "$disks_failing failing"; elif [ "$disks_warning" -gt 0 ]; then badge warn "$disks_warning warning"; else badge ok "$disks_ok healthy"; fi)$( [ "${disks_standby:-0}" -gt 0 ] && echo " <small style='color:var(--mut)'>$disks_standby in standby</small>") <small style='color:var(--mut)'>hottest ${disk_temp_max} C</small></td></tr>
+<tr><td>UPS</td><td>$(case ${ups_state:-none} in none) echo "none found";; ok) badge ok "on mains, ${ups_charge}%";; battery) badge warn "$( [ "$ups_replace_battery" = 1 ] && echo "replace battery" || echo "battery weak")";; onbattery) badge bad "ON BATTERY ${ups_charge}%";; lowbattery) badge bad "BATTERY LOW";; lost) badge bad "not answering";; esac)$( [ "${ups_runtime:--1}" -ge 0 ] 2>/dev/null && echo " <small style='color:var(--mut)'>about $(( ups_runtime / 60 )) min runtime, load ${ups_load}%</small>")</td></tr>
 <tr><td>RAID</td><td>$( if [ "${raid_arrays:-0}" -eq 0 ]; then echo "none found"; elif [ "$raid_degraded" -gt 0 ]; then badge bad "$raid_degraded degraded"; else badge ok "$raid_arrays healthy"; fi)$( [ "${raid_rebuilding:-0}" -gt 0 ] && echo " $(badge warn "$raid_rebuilding rebuilding")")</td></tr>
 <tr><td>QTS components</td><td>$( [ "${components_eol:-0}" -gt 0 ] && badge warn "$components_eol end-of-life" || badge ok current)</td></tr>
 <tr><td>Advisories</td><td>$( [ "${advisories_exploited:-0}" -gt 0 ] && badge bad "$advisories_exploited exploited" )$( [ "${advisories_critical:-0}" -gt "${advisories_exploited:-0}" ] && badge bad "$(( advisories_critical - advisories_exploited )) critical" )$( [ "${advisories_relevant:-0}" -gt 0 ] && badge warn "$advisories_relevant relevant" || badge ok none) <small style='color:var(--mut)'>last 90 days</small></td></tr>
@@ -128,13 +134,18 @@ if [ -s "$A" ]; then
     done
     echo "</table><p><small>Check whether each item applies to your model and version. Sources: CISA KEV, NVD (CVEs published by QNAP, and CVEs matching the exact versions of QTS's PHP, Apache, OpenSSL, Samba and OpenSSH), CERT/CC, QNAP's advisory feed. Full list: export below.</small></p></div>"
 fi
+if [ "${ups_state:-none}" != none ]; then
+    echo "<div class=card style='margin-top:12px'><h2>UPS</h2><pre>$($R/ups.sh status 2>/dev/null | html)</pre></div>"
+fi
 if [ "${disks_total:-0}" -gt 0 ]; then
     echo "<div class=card style='margin-top:12px'><h2>Disks</h2><table class=list><tr><th>Disk</th><th>Health</th><th>Temp</th><th>Age</th><th>Realloc / pending / offline / CRC</th><th>Last self-test</th></tr>"
+    BAYS=$($R/diskhealth.sh bays 2>/dev/null); SERS=$(cat $QPKG_ROOT/run/disks/current 2>/dev/null)
     $R/diskhealth.sh summary 2>/dev/null | while IFS='|' read -r d mo he te ho re pe of cr tt st; do
         case $st in standby) echo "<tr><td>$(echo "$d" | html)</td><td colspan=5><small>in standby, read later</small></td></tr>"; continue;; nosmart) continue;; esac
         case $st in ok) b=$(badge ok "${he:-ok}");; warning) b=$(badge warn warning);; *) b=$(badge bad failing);; esac
         y=""; case $ho in ''|*[!0-9]*) ;; *) y="$(( ho / 8766 )).$(( (ho % 8766) * 10 / 8766 )) y";; esac
-        echo "<tr><td>$(echo "$d" | html)<br><small>$(echo "$mo" | html)</small></td><td>$b</td><td>$(echo "$te" | html) C</td><td>$y</td><td>$(echo "$re / $pe / $of / $cr" | html)</td><td><small>$(echo "$tt" | html)</small></td></tr>"
+        bb=$(echo "$BAYS" | awk -F'|' -v d="$d" '$1==d{print $2; exit}'); sn=$(echo "$SERS" | awk -F'|' -v d="$d" '$1==d{print $2; exit}')
+        echo "<tr><td>$(echo "$d" | html)$( [ -n "$bb" ] && echo " &middot; <b>$(echo "$bb" | html)</b>")<br><small>$(echo "$mo" | html)${sn:+ &middot; S/N $(echo "$sn" | html)}</small></td><td>$b</td><td>$(echo "$te" | html) C</td><td>$y</td><td>$(echo "$re / $pe / $of / $cr" | html)</td><td><small>$(echo "$tt" | html)</small></td></tr>"
     done
     echo "</table><pre>$(awk -F'|' '{printf "%s %s: %s/%s disks active [%s]%s\n", $1, $2, $4, $3, $5, ($6 != "-" ? "  " $6 : "")}' $QPKG_ROOT/run/disks/raid 2>/dev/null | html)</pre>"
     days=$(param days "${QUERY_STRING:-}"); case $days in 1|30|90) ;; *) days=7;; esac
@@ -171,4 +182,7 @@ iport=$(ps 2>/dev/null | grep '[_]thttpd_' | grep -o -- '-p [0-9]*' | head -1 | 
 echo "<p><small>App Center repository URL (App Center &gt; Settings &gt; App Repository): <code>http://127.0.0.1:${iport:-58080}/cgi-bin/qpkg/Barnacle/repo.cgi</code></small></p>"
 echo "<p><small>Export: advisories <a href='export.cgi?what=advisories&amp;format=csv'>CSV</a> / <a href='export.cgi?what=advisories&amp;format=txt'>TXT</a> · events (30 days) <a href='export.cgi?what=events&amp;format=csv'>CSV</a> / <a href='export.cgi?what=events&amp;format=txt'>TXT</a> · QTS settings check-up <a href='export.cgi?what=posture&amp;format=csv'>CSV</a> / <a href='export.cgi?what=posture&amp;format=txt'>TXT</a> · YARA matches <a href='export.cgi?what=yara&amp;format=csv'>CSV</a> / <a href='export.cgi?what=yara&amp;format=txt'>TXT</a> · disks <a href='export.cgi?what=disks&amp;format=csv'>CSV</a> / <a href='export.cgi?what=disks&amp;format=txt'>TXT</a> · internet exposure <a href='export.cgi?what=exposure&amp;format=txt'>TXT</a> · QTS components <a href='export.cgi?what=components&amp;format=csv'>CSV</a> / <a href='export.cgi?what=components&amp;format=txt'>TXT</a> · status <a href='export.cgi?what=status&amp;format=csv'>CSV</a> / <a href='export.cgi?what=status&amp;format=txt'>TXT</a></small></p>"
 echo "<p>$(btn notifytest 'Send test notification' '' 'Send a test message to every notification channel set up in notify.conf') <a style='color:var(--mut)' href='metrics.cgi'>metrics</a> · <a style='color:var(--mut)' href='status.cgi'>status.json</a></p></div>"
+cat <<'JS'
+<script>document.addEventListener("submit",function(e){var b=e.target.querySelector("button");setTimeout(function(){document.querySelectorAll("button").forEach(function(x){x.disabled=true});if(b)b.textContent+=" – working…"},0)})</script>
+JS
 echo "</main></body></html>"

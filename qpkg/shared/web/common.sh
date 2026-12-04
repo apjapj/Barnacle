@@ -63,5 +63,5 @@ csrf_token(){
 # Response headers: no framing by other sites, no external content, no MIME sniffing.
 security_headers(){
     printf 'X-Frame-Options: SAMEORIGIN\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n'
-    printf "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'self'; base-uri 'none'\r\n"
+    printf "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-nwAx5jYdjljOlORBqvpoBnu98wPi/EtZP1uMYnrdx7Q='; img-src data:; form-action 'self'; frame-ancestors 'self'; base-uri 'none'\r\n"  # pragma: allowlist-secret  (CSP hash of the inline click-guard script, not a secret)
 }
