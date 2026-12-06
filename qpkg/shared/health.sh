@@ -48,7 +48,10 @@ raw_vars(){
     echo "clamd_rss_bytes=$( pid_alive $QPKG_ROOT/run/clamd.pid && awk '/VmRSS/{print $2*1024}' /proc/$(cat $QPKG_ROOT/run/clamd.pid)/status || echo 0)"
     echo "posture_findings=$(cat $ST/posture.count 2>/dev/null || echo -1)"
     echo "login_failures_24h=$(cat $ST/loginfail.24h 2>/dev/null || echo 0)"
-    echo "update_available=$(cat $ST/update.available 2>/dev/null)"
+    # stale once the offered version is installed (the daily check clears it later)
+    ua=$(cat $ST/update.available 2>/dev/null)
+    case "$ua" in "Barnacle $(cat $QPKG_ROOT/BARNACLE_VERSION 2>/dev/null)"|"ClamAV $(cat $QPKG_ROOT/VERSION 2>/dev/null)") ua=""; rm -f $ST/update.available;; esac
+    echo "update_available=$ua"
     echo "last_health=$(cat $ST/last 2>/dev/null || echo 0)"
     echo "clock_offset_seconds=$(cat $ST/clock.offset 2>/dev/null || echo 0)"
     echo "engine_latest=$(cat $ST/engine.latest 2>/dev/null)"

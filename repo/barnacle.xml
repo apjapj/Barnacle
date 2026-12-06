@@ -6,10 +6,10 @@
   On QTS 5 this file's raw URL can be used directly:
     https://raw.githubusercontent.com/apjapj/Barnacle/main/repo/barnacle.xml
   App Center then shows the description below and offers updates when a new version is listed.
-  Update <version>, <publishedDate>, <location> and <cachechk> for every release.
+  Update <version>, <publishedDate>2026/12/06, <location> and <cachechk> for every release.
 -->
 <plugins>
-  <cachechk>20261204162014</cachechk>
+  <cachechk>20261206105439</cachechk>
   <item>
     <name><![CDATA[Barnacle]]></name>
     <internalName>Barnacle</internalName>
@@ -26,13 +26,13 @@
     <snapshot>https://raw.githubusercontent.com/apjapj/Barnacle/main/assets/banner.png</snapshot>
     <language><![CDATA[English]]></language>
     <maintainer><![CDATA[Barnacle contributors]]></maintainer>
-    <publishedDate>2026/12/04</publishedDate>
-    <version>0.1.22</version>
+    <publishedDate>2026/12/06</publishedDate>
+    <version>0.1.23</version>
     <volumeSelect>0</volumeSelect>
     <fwVersion>4.3.0</fwVersion>
     <platform>
       <platformID>TS-NASX86</platformID>
-      <location>https://github.com/apjapj/Barnacle/releases/download/v0.1.22/Barnacle_0.1.22.qpkg</location>
+      <location>https://github.com/apjapj/Barnacle/releases/download/v0.1.23/Barnacle_0.1.23.qpkg</location>
     </platform>
   </item>
 </plugins>
