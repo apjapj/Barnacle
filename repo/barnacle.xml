@@ -6,7 +6,7 @@
   On QTS 5 this file's raw URL can be used directly:
     https://raw.githubusercontent.com/apjapj/Barnacle/main/repo/barnacle.xml
   App Center then shows the description below and offers updates when a new version is listed.
-  Update <version>, <publishedDate>2026/12/06, <location> and <cachechk> for every release.
+  Update <version>, <publishedDate>, <location> and <cachechk> for every release.
 -->
 <plugins>
   <cachechk>20261206105439</cachechk>
