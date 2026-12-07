@@ -141,10 +141,19 @@ check(){
     th=${CONNLOG_BURST_THRESHOLD:-300}
     if [ "$th" -gt 0 ]; then
         cut=$(date -d "@$(( $(now) - 300 ))" '+%F,%T' 2>/dev/null)
-        burst=$(conn_log_tool -q -v -s 1 -l 0 -o 5000 2>/dev/null | awk -F, -v c="$cut" -v th="$th" '
-            NR>2 && ($3 "," $4) >= c && ($10==1 || $10==8) {n[$6 " (" $5 ")"]++}
-            END{for (k in n) if (n[k] >= th) printf "%s: %d deletes/renames in 5 min; ", k, n[k]}')
-        [ -n "$burst" ] && { problems="$problems; $burst"; evidence burst; }
+        # trusted clients (CONNLOG_TRUSTED_CLIENTS, IPs) and a snooze ("canary snooze <min>") do not
+        # silence the check: their bursts count only together with a canary or ransom-note finding
+        snoozed=0; [ "$(cat "$C/snooze-until" 2>/dev/null || echo 0)" -gt "$(now)" ] && snoozed=1
+        bursts=$(conn_log_tool -q -v -s 1 -l 0 -o 5000 2>/dev/null | awk -F, -v c="$cut" -v th="$th" -v tr=" ${CONNLOG_TRUSTED_CLIENTS:-} " -v sn=$snoozed '
+            NR>2 && ($3 "," $4) >= c && ($10==1 || $10==8) {n[$6 " (" $5 ")"]++; ip[$6 " (" $5 ")"]=$6}
+            END{for (k in n) if (n[k] >= th) printf "%s %s: %d deletes/renames in 5 min\n", ((sn || index(tr, " " ip[k] " ")) ? "T" : "U"), k, n[k]}')
+        ub=$(echo "$bursts" | sed -n 's/^U /; /p' | tr -d '\n' | sed 's/; $//')
+        tb=$(echo "$bursts" | sed -n 's/^T /; /p' | tr -d '\n' | sed 's/; $//')
+        [ -n "$ub" ] && { problems="$problems$ub (if this was a planned bulk move: barnacle.sh canary snooze 120, or add the IP to CONNLOG_TRUSTED_CLIENTS)"; evidence burst; }
+        if [ -n "$tb" ]; then
+            echo "$(date '+%F %T') ${tb#; }" >> "$C/trusted-bursts"; tail -200 "$C/trusted-bursts" > "$C/tb.new" && mv "$C/tb.new" "$C/trusted-bursts"
+            [ -n "$problems" ] && { problems="$problems$tb (trusted client)"; evidence burst; }
+        fi
     fi
     # different kinds seen within the last 30 minutes count together (they may show up in
     # separate runs, e.g. a canary at 10:00 and ransom notes at 10:04)
@@ -164,6 +173,10 @@ case "$1" in
             rm -f "$C/sharing-stopped" "$C/last-alert" "$C/evidence"; mv "$C/tripped" "$C/tripped.$(date +%Y%m%d%H%M%S)" 2>/dev/null
             remove_canaries; deploy; alert service "file sharing resumed, canaries re-armed";;
     rearm) mv "$C/tripped" "$C/tripped.$(date +%Y%m%d%H%M%S)" 2>/dev/null; rm -f "$C/last-alert" "$C/evidence"; remove_canaries; deploy;;
+    snooze) m=${2:-120}; case $m in ''|*[!0-9]*) echo "Usage: $0 snooze <minutes>"; exit 1;; esac
+            echo $(( $(now) + m * 60 )) > "$C/snooze-until"
+            echo "delete/rename bursts alert only together with other evidence for $m min (until $(date -d "@$(cat "$C/snooze-until")" '+%F %H:%M'))"
+            alert service "ransomware burst alerts snoozed for $m min";;
     status) [ -f "$C/tripped" ] && { echo "TRIPPED:"; tail -5 "$C/tripped"; } || echo "armed"; [ -s "$MAN" ] && wc -l < "$MAN" | sed 's/$/ canary files/';;
-    *) echo "Usage: $0 {deploy|check|remove|resume|rearm|status}"; exit 1;;
+    *) echo "Usage: $0 {deploy|check|remove|resume|rearm|snooze [minutes]|status}"; exit 1;;
 esac

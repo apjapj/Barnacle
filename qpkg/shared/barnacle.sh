@@ -366,7 +366,7 @@ case "$1" in
     yara) shift; load_settings; $R/yarascan.sh "${@:-hits}";;
     ups) shift; load_settings; $R/ups.sh "${1:-status}";;
     notify) shift; $R/notify.sh "${@:-test}";;
-    canary) shift; $R/canary.sh "${1:-status}";;
+    canary) shift; load_settings; $R/canary.sh "${@:-status}";;
     health) $R/health.sh run; $R/health.sh summary;;
     posture) $R/posture.sh;;
     quarantine) shift; quarantine "$@";;

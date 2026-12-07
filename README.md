@@ -200,6 +200,14 @@ After a firmware update, an app update or a change you made yourself, accept the
 default). Resume with `/opt/barnacle/barnacle.sh canary resume`; after a false alarm,
 `canary rearm`.
 
+
+A legitimate bulk move or delete (reorganising folders, a report job) looks the same as ransomware
+to the burst check. For a one-off, run `barnacle.sh canary snooze 120` first (minutes); for a
+machine that does this regularly, put its IP in `CONNLOG_TRUSTED_CLIENTS`. Neither turns the check
+off: during a snooze, or from a trusted client, a burst is logged (`canary/trusted-bursts`) and
+alerts only together with a tripped canary or new ransom-note names, which is what real
+ransomware on that machine would also produce.
+
 ## Health, check-up and status page
 
 - `health.sh` restarts clamd/freshclam if they died, warns about signatures older than
