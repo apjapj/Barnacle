@@ -37,6 +37,9 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
   with alerts when a disk gets worse or an array degrades or rebuilds, and temperature and error
   graphs per disk (1 to 90 days) on the status page. Disks in standby are not woken. Each disk
   shows its bay number and serial, so you pull the right one.
+- **Backups**: checks that the backup jobs of Hybrid Backup Sync still run, and alerts when the
+  app is stopped or a scheduled job is overdue or failed. A backup that silently stopped is the one
+  you find out about after ransomware.
 - **UPS**: battery charge, runtime, load and mains voltage of the UPS QTS uses, with alerts on
   power cuts, low battery, "replace battery" and short runtime.
 - **Internet exposure check**: connections from the internet, router UPnP port forwards to the NAS,
@@ -112,6 +115,7 @@ compiled into ClamAV.
 | `yarascan.sh` (cron, every 6 hours; after scheduled scans) | YARA with the full rule set |
 | `diskhealth.sh` (cron, hourly; self-tests Saturday 03:00 and nightly 01:30) | Disk health: SMART, self-tests, RAID |
 | `ups.sh` (cron, every minute) | UPS state: power cuts, battery, runtime |
+| `backup.sh` (cron, daily 08:10) | Backup jobs (Hybrid Backup Sync): stopped, overdue, failed |
 | `notify.sh` | ntfy, Mattermost, e-mail, Home Assistant, webhook; dedupe, quiet hours, daily digest |
 | Status page | App Center → Open, or `/cgi-bin/qpkg/Barnacle/index.cgi` (QTS admin login), plus `metrics.cgi` and `status.cgi` |
 | `/usr/bin/clamscan`, `clamdscan`, `freshclam`, ... | Symlinks to the wrappers, recreated at each start |
@@ -267,6 +271,7 @@ email or push for only those.
 /opt/barnacle/barnacle.sh yara              # YARA matches (yara check / yara full [paths] to scan now)
 /opt/barnacle/barnacle.sh disks             # disk health table and RAID state
 /opt/barnacle/barnacle.sh ups               # UPS battery, runtime and load
+/opt/barnacle/barnacle.sh backup            # backup jobs and their last good run
 /opt/barnacle/barnacle.sh disks test short  # start a short self-test on every disk
 clamdscan --fdpass /some/file
 ```
@@ -383,6 +388,21 @@ QNAP controllers need `-d sat`.
 Each disk shows its **bay** (from QTS's `/etc/enclosure_*.conf`; disks in an expansion unit show
 as `expansion N bay M`) and its serial, which is printed on the disk label. The kernel name
 (`sda`) does not follow the bay order, so replace by bay and check the serial.
+
+## Backups
+
+`backup.sh` reads QNAP Hybrid Backup Sync (HBS 3) once a day (`BACKUP_SCHEDULE`): its jobs, their
+schedules and the result of each run. It reads a copy of HBS's job databases with HBS's own
+Python, only names, schedules and results (never passwords or cloud credentials), and never
+writes to HBS. It alerts (category `backup`, error) when HBS is stopped while it has scheduled or
+continuous jobs, and when a scheduled job has not finished successfully for too long: daily jobs
+`BACKUP_MAX_AGE_DAYS` (default 3), weekly jobs 15 days, monthly 63. A failed run in the last 30
+days is a warning; a run you stopped yourself is not. Manual and continuous jobs have no age
+limit. The alert repeats weekly while the problem lasts. `barnacle.sh backup` prints the jobs;
+the status page has a Backups row and card.
+
+This only tells you that backups run, not that they can be restored: test a restore now and then,
+and keep one copy offline.
 
 ## UPS
 

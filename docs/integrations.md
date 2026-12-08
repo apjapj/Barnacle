@@ -210,7 +210,7 @@ Every 15 minutes the NAS sets `sensor.barnacle_mynas`. State: `ok`, `degraded`, 
 `alert` or `ransomware`. Attributes: `clamd_up`, `db_daily_version`, `db_age_hours`,
 `last_weekly_scan`, `weekly_infected`, `integrity_changes`, `canary_tripped`,
 `posture_findings`, `internet_exposed` (1/0/-1), `advisories_critical`, `login_failures_24h`,
-`errors_24h`, `update_available`, `yara_hits_30d`, `disks_failing`, `disks_warning`, `raid_degraded`, `disk_temp_max`, `ups_state` (ok, battery, onbattery, lowbattery, lost, none), `ups_charge`, `ups_runtime_min`.
+`errors_24h`, `update_available`, `yara_hits_30d`, `disks_failing`, `disks_warning`, `raid_degraded`, `disk_temp_max`, `backup_state` (ok, warning, error, unreadable, none), `backup_oldest_ok_days`, `ups_state` (ok, battery, onbattery, lowbattery, lost, none), `ups_charge`, `ups_runtime_min`.
 
 States set this way do not survive an HA restart, but they come back within 15 minutes.
 
@@ -379,6 +379,7 @@ Metrics (all labelled `host`):
 | `barnacle_advisories_relevant`, `barnacle_advisories_exploited`, `barnacle_advisories_critical` | advisories (90 days) / exploited (KEV) / critical or exploited |
 | `barnacle_yara_rules`, `barnacle_yara_hits_30d` | YARA rules in use, matches in 30 days |
 | `barnacle_disks_total`, `barnacle_disks_warning`, `barnacle_disks_failing`, `barnacle_raid_degraded`, `barnacle_raid_rebuilding` | disk health and RAID |
+| `barnacle_backup_ok`, `barnacle_backup_findings`, `barnacle_backup_oldest_success_timestamp` | backup jobs (only when a backup app is found) |
 | `barnacle_ups_ok`, `barnacle_ups_on_battery`, `barnacle_ups_replace_battery`, `barnacle_ups_charge`, `barnacle_ups_runtime` (s), `barnacle_ups_load`, `barnacle_ups_input_voltage` | UPS (only when one is found) |
 | `barnacle_disk_temperature_celsius{disk,model}`, `_power_on_hours`, `_reallocated_sectors`, `_pending_sectors`, `_offline_uncorrectable`, `_crc_errors`, `barnacle_disk_ok` | per disk |
 | `barnacle_exposure_status`, `barnacle_router_upnp`, `barnacle_components_eol` | 1 = reachable from the internet (0 no sign, -1 not checked); router UPnP on; end-of-life QTS components |
@@ -509,6 +510,9 @@ themselves logged as `[Barnacle:service]` events.
 | `disk-warning` | warning | diskhealth.sh | Reallocated sectors, uncorrectable or CRC errors grew; too hot; disk gone |
 | `raid` | error | diskhealth.sh | RAID array degraded or member failed |
 | `raid-rebuild`, `disk-test`, `disk-ok` | info | diskhealth.sh | Rebuild started/finished, self-test started/passed |
+| `backup` | error | backup.sh | Backup app stopped, scheduled job overdue or never succeeded |
+| `backup-warning` | warning | backup.sh | A backup run in the last 30 days failed or had errors |
+| `backup-ok` | info | backup.sh | All backups up to date again |
 | `ups-power` | error | ups.sh | On battery, battery low, UPS stopped answering |
 | `ups-battery` | warning | ups.sh | Replace battery, overload, runtime below UPS_RUNTIME_MIN |
 | `ups-ok` | info | ups.sh | Power back, UPS answers again |

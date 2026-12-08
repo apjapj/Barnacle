@@ -8,6 +8,7 @@
 #   export.cgi?what=yara&format=txt|csv         YARA matches (90 days)
 #   export.cgi?what=disks&format=txt|csv        disk health (SMART) and RAID state
 #   export.cgi?what=ups&format=txt|csv          UPS readings
+#   export.cgi?what=backup&format=txt|csv       backup jobs and their last runs
 #   export.cgi?what=exposure&format=txt|csv     latest internet exposure check
 #   export.cgi?what=components&format=txt|csv   versions of QTS's own components
 . "$(dirname "$0")/common.sh"
@@ -15,7 +16,7 @@ if ! qts_admin "$(cookie NAS_SID)"; then
     printf 'Status: 403 Forbidden\r\nContent-Type: text/plain\r\n'; security_headers; printf '\r\nforbidden\n'; exit 0
 fi
 what=$(param what "${QUERY_STRING:-}"); fmt=$(param format "${QUERY_STRING:-}")
-case $what in advisories|events|posture|status|integrity|exposure|components|disks|yara|ups) ;; *) what=status;; esac
+case $what in advisories|events|posture|status|integrity|exposure|components|disks|yara|ups|backup) ;; *) what=status;; esac
 case $fmt in csv|txt) ;; *) fmt=txt;; esac
 host=$(hostname | tr -cd 'A-Za-z0-9_-')
 name="barnacle-$host-$what-$(date +%Y%m%d-%H%M).$fmt"
@@ -76,6 +77,10 @@ yara)
         row time rule path
         sort -r $QPKG_ROOT/run/yara/hits 2>/dev/null | while IFS='|' read -r a b c; do row "$a" "$b" "$c"; done
     else echo "YARA matches on $host, last 90 days ($(date '+%F %T'))"; echo; $R/yarascan.sh hits; fi;;
+backup)
+    if [ $fmt = csv ]; then row job_id name schedule period_days enabled source target last_start last_stop last_status last_errors last_success
+        while IFS='|' read -r a b c d e f g h i j k l; do row "$a" "$b" "$c" "$d" "$e" "$f" "$g" "$h" "$i" "$j" "$k" "$l"; done < $QPKG_ROOT/run/backup/jobs 2>/dev/null
+    else echo "Backups on $host ($(date '+%F %T'))"; echo; $R/backup.sh status; fi;;
 ups)
     if [ $fmt = csv ]; then row key value; sed 's/=/|/' $QPKG_ROOT/run/ups/current 2>/dev/null | while IFS='|' read -r a b; do row "$a" "$b"; done
     else echo "UPS on $host ($(date '+%F %T'))"; echo; $R/ups.sh status; fi;;

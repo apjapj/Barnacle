@@ -16,6 +16,7 @@
 #   yara [check|full [paths]|hits|compile]   YARA scan with the full rule set
 #   disks [status|check|test short|test long]  disk health (SMART, self-tests, RAID)
 #   ups [status|check]                         UPS battery, runtime, load and power cuts
+#   backup [status|check]                      backup jobs (Hybrid Backup Sync): still running?
 #   exposure [check|report]     is the NAS reachable from the internet? (connections, router UPnP, lookup)
 CONF=/etc/config/qpkg.conf
 QPKG_NAME=Barnacle
@@ -37,7 +38,7 @@ load_settings(){
     : "${POSTURE_SCHEDULE=0 7 * * 1}" "${DIGEST_SCHEDULE=30 7 * * *}" "${DIGEST=daily}"
     : "${ADVISORY_SCHEDULE=20 6 * * *}" "${EXPOSURE_SCHEDULE=40 6 * * *}"
     : "${YARA_SCHEDULE=20 */6 * * *}" "${YARA_WITH_SCAN=yes}"
-    : "${UPS_SCHEDULE=* * * * *}"
+    : "${UPS_SCHEDULE=* * * * *}" "${BACKUP_SCHEDULE=10 8 * * *}"
     : "${DISK_SCHEDULE=7 * * * *}" "${DISK_SHORT_TEST=0 3 * * 6}" "${DISK_LONG_TEST=30 1 * * *}"
 }
 
@@ -112,6 +113,8 @@ cron_set(){
         echo "$DISK_SHORT_TEST $R/diskhealth.sh test short >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$DISK_SCHEDULE" ] && [ -n "$DISK_LONG_TEST" ] && \
         echo "$DISK_LONG_TEST $R/diskhealth.sh test long >/dev/null 2>&1 $TAG" >> $CT
+    [ -n "$BACKUP_SCHEDULE" ] && \
+        echo "$BACKUP_SCHEDULE $R/backup.sh check >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$UPS_SCHEDULE" ] && \
         echo "$UPS_SCHEDULE $R/ups.sh check >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$EXPOSURE_SCHEDULE" ] && \
@@ -162,6 +165,7 @@ start(){
     fi
     [ -n "$DISK_SCHEDULE" ] && ( $R/diskhealth.sh check >/dev/null 2>&1 & )
     [ -n "$UPS_SCHEDULE" ] && ( $R/ups.sh check >/dev/null 2>&1 & )
+    [ -n "$BACKUP_SCHEDULE" ] && ( $R/backup.sh check >/dev/null 2>&1 & )
     ( $R/yarascan.sh compile >/dev/null 2>&1 & )
     cron_set
     [ -f "$QPKG_ROOT/integrity/aide.db.gz" ] || [ -z "$INTEGRITY_SCHEDULE" ] || $R/guard.sh accept >/dev/null
@@ -365,10 +369,11 @@ case "$1" in
     disks) shift; load_settings; $R/diskhealth.sh "${@:-status}";;
     yara) shift; load_settings; $R/yarascan.sh "${@:-hits}";;
     ups) shift; load_settings; $R/ups.sh "${1:-status}";;
+    backup) shift; load_settings; $R/backup.sh "${1:-status}";;
     notify) shift; $R/notify.sh "${@:-test}";;
     canary) shift; load_settings; $R/canary.sh "${@:-status}";;
     health) $R/health.sh run; $R/health.sh summary;;
     posture) $R/posture.sh;;
     quarantine) shift; quarantine "$@";;
-    *) echo "Usage: $0 {start|stop|restart|status|update|sigs|integrity [check|accept]|scan [--monthly|paths]|notify test|digest|canary ...|health|posture|exposure [check|report]|disks [status|check|test short|long]|yara [check|full|hits|compile]|ups [status|check]|advisories [check|list|components]|quarantine ...|event category msg}"; exit 1;;
+    *) echo "Usage: $0 {start|stop|restart|status|update|sigs|integrity [check|accept]|scan [--monthly|paths]|notify test|digest|canary ...|health|posture|exposure [check|report]|disks [status|check|test short|long]|yara [check|full|hits|compile]|ups [status|check]|backup [status|check]|advisories [check|list|components]|quarantine ...|event category msg}"; exit 1;;
 esac
