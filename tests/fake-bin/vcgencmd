@@ -1,0 +1,6 @@
+#!/bin/sh
+# fake Raspberry Pi vcgencmd: get_throttled -> $FAKE_THROTTLED, measure_temp -> $FAKE_TEMP
+case $1 in
+    get_throttled) [ -n "${FAKE_THROTTLED:-}" ] || exit 1; echo "throttled=$FAKE_THROTTLED";;
+    measure_temp) [ -n "${FAKE_TEMP:-}" ] && echo "temp=$FAKE_TEMP'C";;
+esac

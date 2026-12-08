@@ -11,9 +11,9 @@ default_level(){ # built-in level per category (overridden by ALERT_<CATEGORY>)
     case $1 in
         canary|ransomware) echo critical;;
         virus|process|service-error) echo error;;
-        advisory-kev|advisory-critical|exposure|disk-failing|raid|ups-power|backup) echo error;;
-        disk-warning|yara|ups-battery|backup-warning) echo warning;;
-        disk-ok|disk-test|raid-rebuild|ups-ok|backup-ok) echo info;;
+        advisory-kev|advisory-critical|exposure|disk-failing|raid|ups-power|backup|power) echo error;;
+        disk-warning|yara|ups-battery|backup-warning|power-warning) echo warning;;
+        disk-ok|disk-test|raid-rebuild|ups-ok|backup-ok|power-ok) echo info;;
         engine-outdated) echo warning;;
         engine-update|update-review|integrity-pending) echo info;;
         integrity|update-failed|scan-error|health|posture|login-failures|update-available|advisory) echo warning;;

@@ -40,6 +40,8 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
 - **Backups**: checks that the backup jobs of Hybrid Backup Sync still run, and alerts when the
   app is stopped or a scheduled job is overdue or failed. A backup that silently stopped is the one
   you find out about after ransomware.
+- **Raspberry Pi power**: under-voltage, throttling and CPU temperature from the Pi firmware,
+  the most common cause of odd Pi crashes and corrupted SD cards (only where `vcgencmd` exists).
 - **UPS**: battery charge, runtime, load and mains voltage of the UPS QTS uses, with alerts on
   power cuts, low battery, "replace battery" and short runtime.
 - **Internet exposure check**: connections from the internet, router UPnP port forwards to the NAS,
@@ -272,6 +274,7 @@ email or push for only those.
 /opt/barnacle/barnacle.sh disks             # disk health table and RAID state
 /opt/barnacle/barnacle.sh ups               # UPS battery, runtime and load
 /opt/barnacle/barnacle.sh backup            # backup jobs and their last good run
+/opt/barnacle/barnacle.sh power             # Raspberry Pi under-voltage and throttling
 /opt/barnacle/barnacle.sh disks test short  # start a short self-test on every disk
 clamdscan --fdpass /some/file
 ```
@@ -403,6 +406,17 @@ the status page has a Backups row and card.
 
 This only tells you that backups run, not that they can be restored: test a restore now and then,
 and keep one copy offline.
+
+## Raspberry Pi power
+
+`power.sh` reads the Pi firmware's throttle record (`vcgencmd get_throttled`) every 5 minutes
+(`POWER_SCHEDULE`, set up only where `vcgencmd` exists). It alerts at once when under-voltage is
+happening now (category `power`, error: the supply or cable cannot hold 5 V, which corrupts SD
+cards), once per boot when under-voltage or heat throttling happened since the last reboot
+(`power-warning`), while the soft temperature limit is active, and when things are back to
+normal (`power-ok`). The flags since boot stay set until a reboot, so Barnacle remembers which
+it has reported for the current boot. `barnacle.sh power` prints the flags and the CPU
+temperature. Ported from WattPulse's reader.
 
 ## UPS
 

@@ -14,7 +14,8 @@ setup(){ # fresh QPKG_ROOT and no fakes left over from the previous test
     W=$(mktemp -d "${TMPDIR:-/tmp}/barnacle-test.XXXXXX")
     mkdir -p "$W/log" "$W/run" "$W/etc"
     export QPKG_ROOT="$W"
-    unset FAKE_UPS_NAME FAKE_UPSC FAKE_CONNLOG CONNLOG_TRUSTED_CLIENTS BARNACLE_ETC
+    unset FAKE_UPS_NAME FAKE_UPSC FAKE_CONNLOG CONNLOG_TRUSTED_CLIENTS BARNACLE_ETC FAKE_THROTTLED FAKE_TEMP
+    printf "boot-1\n" > "$W/boot_id"; export BARNACLE_BOOT_ID_FILE="$W/boot_id"
     for v in $(env | sed -n 's/^\(FAKE_CFG_[A-Z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 }
 teardown(){ rm -rf "$W"; }

@@ -79,6 +79,7 @@ raw_vars(){
     echo "disks_last=$(cat $QPKG_ROOT/run/disks/last 2>/dev/null || echo 0)"
     $R/ups.sh vars 2>/dev/null
     $R/backup.sh vars 2>/dev/null
+    $R/power.sh vars 2>/dev/null
     echo "yara_rules=$(cat $QPKG_ROOT/run/yara/count 2>/dev/null || echo 0)"
     echo "yara_hits_30d=$(awk -F'|' -v c="$(date -d "@$(( $(now) - 30*86400 ))" '+%F')" 'substr($1,1,10) >= c' $QPKG_ROOT/run/yara/hits 2>/dev/null | wc -l)"
     echo "yara_last=$(cat $QPKG_ROOT/run/yara/last_run 2>/dev/null || echo 0)"
@@ -96,7 +97,7 @@ sanitize(){
         { k=$0; sub(/=.*/,"",k); v=substr($0, length(k)+2) }
         (k in seen) {next}
         { seen[k]=1 }
-        k=="version" || k=="barnacle_version" || k=="update_available" || k=="engine_latest" || k=="ups_state" || k=="backup_state" {
+        k=="version" || k=="barnacle_version" || k=="update_available" || k=="engine_latest" || k=="ups_state" || k=="backup_state" || k=="power_state" {
             if (v !~ /^[A-Za-z0-9 ._-]*$/) v=""; print k "=" v; next }
         { if (v !~ /^-?[0-9]+$/) v=0; print k "=" v }'
 }
@@ -158,6 +159,13 @@ metrics(){ # Prometheus text format
     m disks_failing "$disks_failing" "Disks failing (SMART health, pending/offline sectors, failed self-test)"
     m raid_degraded "$raid_degraded" "Degraded RAID arrays"
     m raid_rebuilding "$raid_rebuilding" "RAID arrays rebuilding or checking"
+    if [ "${power_state:-none}" != none ] && [ "$power_state" != unreadable ]; then
+        m power_ok "$( [ "$power_state" = ok ] && echo 1 || echo 0)" "Raspberry Pi power and temperature fine now"
+        m power_undervoltage_now "$power_uv_now" "Raspberry Pi under-voltage now"
+        m power_undervoltage_since_boot "$power_uv_seen" "Raspberry Pi under-voltage since boot"
+        m power_throttled_since_boot "$power_thr_seen" "Raspberry Pi throttled since boot"
+        [ "$power_temp" != -1 ] && m power_cpu_temperature_celsius "$power_temp" "Raspberry Pi CPU temperature"
+    fi
     if [ "${backup_state:-none}" != none ]; then
         m backup_ok "$( [ "$backup_state" = ok ] && echo 1 || echo 0)" "Backup jobs up to date"
         m backup_findings "${backup_findings:-0}" "Backup problems (stopped app, overdue or failed jobs)"
@@ -191,7 +199,7 @@ ha_state(){ # sensor.<entity> in Home Assistant via REST (attributes carry the d
     [ "$events_errors_24h" -gt 0 ] && status=alert
     { [ "$disks_failing" -gt 0 ] || [ "$raid_degraded" -gt 0 ]; } && status=disk
     [ "$canary_tripped" = 1 ] && status=ransomware
-    body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"internet_exposed\":$exposure_status,\"yara_hits_30d\":$yara_hits_30d,\"disks_failing\":$disks_failing,\"disks_warning\":$disks_warning,\"raid_degraded\":$raid_degraded,\"disk_temp_max\":$disk_temp_max,\"backup_state\":\"${backup_state:-none}\",\"backup_oldest_ok_days\":$( [ "${backup_oldest_ok:-0}" -gt 0 ] && echo $(( ( $(now) - backup_oldest_ok ) / 86400 )) || echo -1),\"ups_state\":\"${ups_state:-none}\",\"ups_charge\":${ups_charge:--1},\"ups_runtime_min\":$(( ${ups_runtime:--60} / 60 )),\"advisories_critical\":$advisories_critical,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
+    body="{\"state\":\"$status\",\"attributes\":{\"friendly_name\":\"Barnacle $(hostname)\",\"icon\":\"mdi:shield-bug\",\"clamd_up\":$clamd_up,\"db_daily_version\":\"$db_daily_version\",\"db_age_hours\":$(( db_age_seconds / 3600 )),\"last_weekly_scan\":\"$( [ "${scan_weekly_last:-0}" -gt 0 ] && date -d @$scan_weekly_last '+%FT%T')\",\"weekly_infected\":${scan_weekly_infected:-0},\"integrity_changes\":$integrity_changes,\"canary_tripped\":$canary_tripped,\"posture_findings\":$posture_findings,\"internet_exposed\":$exposure_status,\"yara_hits_30d\":$yara_hits_30d,\"disks_failing\":$disks_failing,\"disks_warning\":$disks_warning,\"raid_degraded\":$raid_degraded,\"disk_temp_max\":$disk_temp_max,\"power_state\":\"${power_state:-none}\",\"backup_state\":\"${backup_state:-none}\",\"backup_oldest_ok_days\":$( [ "${backup_oldest_ok:-0}" -gt 0 ] && echo $(( ( $(now) - backup_oldest_ok ) / 86400 )) || echo -1),\"ups_state\":\"${ups_state:-none}\",\"ups_charge\":${ups_charge:--1},\"ups_runtime_min\":$(( ${ups_runtime:--60} / 60 )),\"advisories_critical\":$advisories_critical,\"login_failures_24h\":$login_failures_24h,\"errors_24h\":$events_errors_24h,\"update_available\":\"$update_available\"}}"
     curl_cfg url "$HA_URL/api/states/sensor.barnacle_$h" header "Authorization: Bearer $HA_TOKEN" \
         | $R/bin/curl -K - -sS -m 20 -o /dev/null -H 'Content-Type: application/json' --data-raw "$body" 2>>$QPKG_ROOT/log/barnacle.log
 }
