@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fetch extra (third-party) ClamAV signatures listed in etc/extra-sigs.conf.
 # Only files that ClamAV can load are installed; clamd is told to reload when anything changed.
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 LIST=$R/etc/extra-sigs.conf
 CACHE=$R/sigs-cache
 DB=$R/db

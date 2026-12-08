@@ -1,0 +1,4 @@
+#!/bin/sh
+# fake QTS getcfg: getcfg <section> <key> [-f file] -> $FAKE_CFG_<SECTION>_<KEY>
+v=$(echo "FAKE_CFG_$1_$2" | tr 'a-z -' 'A-Z__')
+eval "printf '%s\n' \"\${$v:-}\""

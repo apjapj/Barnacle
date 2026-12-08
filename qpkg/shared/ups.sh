@@ -10,7 +10,7 @@
 #   warning  the UPS asks for a battery replacement; overload; runtime below UPS_RUNTIME_MIN minutes
 #   info     power back
 # QTS itself still decides when to shut down (Control Panel > Hardware > Power > UPS).
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 U=$QPKG_ROOT/run/ups; mkdir -p "$U"; chmod 700 "$U"
 UPSC=$(command -v upsc 2>/dev/null || echo /usr/local/ups/bin/upsc)

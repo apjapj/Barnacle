@@ -13,7 +13,7 @@
 # Only names, schedules and results are read, from a copy of HBS's databases: never passwords or
 # cloud credentials, and HBS's own files are never written. Continuous (sync) and manual jobs are
 # listed but have no age limit. Jobs that HBS shows as disabled are skipped.
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 B=$QPKG_ROOT/run/backup; mkdir -p "$B"; chmod 700 "$B"
 

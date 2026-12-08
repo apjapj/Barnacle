@@ -7,7 +7,7 @@
 #   2. state snapshots diffed as text: autorun.sh on the boot flash, live crontab, apps,
 #      users, listening ports, UPnP forwards, autorun setting
 # Plus live process checks that need no baseline (programs running from /tmp, miners).
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 I=$R/integrity
 ST=$I/state

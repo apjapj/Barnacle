@@ -1,0 +1,5 @@
+# Barnacle targets QTS's /bin/sh (bash 3.2) and BusyBox ash, written as POSIX sh.
+shell=sh
+# SC2154: the health values are set with export "$line" from health.sh vars, which shellcheck
+#         cannot follow. SC2034: variables read by sourced files or the status page.
+disable=SC2154,SC2034

@@ -3,7 +3,7 @@
 #   health.sh run       checks + self-repair + metrics + heartbeats + Home Assistant sensors
 #   health.sh summary   short text for the digest
 #   health.sh vars      key=value status (used by the status page, metrics and JSON)
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 ST=$QPKG_ROOT/run/health; mkdir -p "$ST"
 
@@ -45,7 +45,7 @@ raw_vars(){
     echo "canary_files=$(wc -l < $QPKG_ROOT/canary/manifest 2>/dev/null || echo 0)"
     echo "quarantine_files=$(ls -1d $QPKG_ROOT/quarantine/.meta/*/ 2>/dev/null | wc -l)"
     echo "disk_free_bytes=$(df -Pk "$QPKG_ROOT" | awk 'NR==2{print $4*1024}')"
-    echo "clamd_rss_bytes=$( pid_alive $QPKG_ROOT/run/clamd.pid && awk '/VmRSS/{print $2*1024}' /proc/$(cat $QPKG_ROOT/run/clamd.pid)/status || echo 0)"
+    echo "clamd_rss_bytes=$( pid_alive $QPKG_ROOT/run/clamd.pid && awk '/VmRSS/{print $2*1024}' "/proc/$(cat "$QPKG_ROOT/run/clamd.pid")/status" || echo 0)"
     echo "posture_findings=$(cat $ST/posture.count 2>/dev/null || echo -1)"
     echo "login_failures_24h=$(cat $ST/loginfail.24h 2>/dev/null || echo 0)"
     # stale once the offered version is installed (the daily check clears it later)
@@ -89,8 +89,9 @@ raw_vars(){
 
 # vars: raw_vars made safe. Only known-shaped lines pass, first value per key wins, every value
 # is numeric except a few version strings limited to [A-Za-z0-9 ._-]. Nothing is ever eval'd.
-vars(){
-    raw_vars | awk '
+vars(){ raw_vars | sanitize; }
+sanitize(){
+    awk '
         !/^[a-z0-9_]+=/ {next}
         { k=$0; sub(/=.*/,"",k); v=substr($0, length(k)+2) }
         (k in seen) {next}
@@ -101,6 +102,7 @@ vars(){
 }
 # load_vars: set the variables from vars without eval (export takes the name=value as data)
 load_vars(){
+    # shellcheck disable=SC2163  # export name=value from data on purpose: never eval
     while IFS= read -r line; do export "$line"; done <<EOF
 $(vars)
 EOF
@@ -380,6 +382,7 @@ summary(){
 case "$1" in
     run) run;;
     vars) vars;;
+    sanitize) sanitize;;   # stdin -> safe key=value lines (used by the tests)
     metrics) metrics;;
     summary) summary;;
     *) echo "Usage: $0 {run|vars|metrics|summary}"; exit 1;;

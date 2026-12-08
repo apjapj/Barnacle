@@ -13,7 +13,7 @@
 #   warning  reallocated sectors or reported-uncorrectable errors grow; interface CRC errors grow
 #            (often a cable or backplane); temperature above DISK_TEMP_MAX; a known disk disappears
 #   info     RAID rebuild started / finished, disk back to normal
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 D=$QPKG_ROOT/run/disks; mkdir -p "$D"; chmod 700 "$D"
 SMART="$R/bin/smartctl"
@@ -260,7 +260,7 @@ summary(){
 svg(){
     days=${1:-7}; case $days in 1|7|30|90) ;; *) days=7;; esac
     case $2 in temp) c=4;; realloc) c=5;; pending) c=6;; offline) c=7;; crc) c=8;; *) return 1;; esac
-    awk -F'|' -v from=$(( $(now) - days*86400 )) -v to=$(now) -v c=$c -v title="$3" -v days=$days '
+    awk -F'|' -v from="$(( $(now) - days*86400 ))" -v to="$(now)" -v c="$c" -v title="$3" -v days=$days '
     BEGIN { W=640; H=220; L=40; Rm=10; T=26; B=30
             split("#e8590c #1c7ed6 #2f9e44 #ae3ec9 #f59f00 #0ca678 #d6336c #5c7cfa #868e96 #fab005", col, " ") }
     $1 >= from && $c ~ /^[0-9]+$/ {
@@ -294,7 +294,7 @@ svg(){
 
 # physical bay of a disk: QTS records it in /etc/enclosure_*.conf (port_id of the PhysicalDisk
 # whose pd_sys_name is /dev/sdX). Enclosure 0 is the NAS itself; others are expansion units.
-bays(){ for f in /etc/enclosure_*.conf; do [ -f "$f" ] || continue; e=${f##*enclosure_}; e=${e%.conf}
+bays(){ for f in ${BARNACLE_ETC:-/etc}/enclosure_*.conf; do [ -f "$f" ] || continue; e=${f##*enclosure_}; e=${e%.conf}
     awk -v e="$e" -F' = ' '/^\[PhysicalDisk/{p=""} $1=="port_id"{p=$2} $1=="pd_sys_name" && p!=""{d=$2; sub(/.*\//,"",d); print d "|" (e==0 ? "bay " p : "expansion " e " bay " p)}' "$f"
 done 2>/dev/null; }
 bay(){ bays | awk -F'|' -v d="$1" '$1==d{print $2; exit}'; }

@@ -456,6 +456,18 @@ images: they are slow to scan, rarely carry malware, and backups are scanned at 
 QNAP Malware Remover can stay installed while QNAP still updates it for your model; Barnacle
 covers the same areas without it.
 
+## Tests
+
+```bash
+sh tests/run-tests.sh          # all tests; sh tests/run-tests.sh ups runs only tests/t-ups.sh
+```
+
+The tests need no NAS and no root: the scripts run from `qpkg/shared` with fake QTS and NUT
+commands (`tests/fake-bin`) and fixtures (`tests/fixtures`). They cover the UPS states and alerts,
+the backup check (including that no passwords are read), the ransomware burst rules, disk bays,
+the value sanitizer behind the status page, and static checks for QTS's bash 3.2. GitHub Actions
+runs them on every push with dash and with bash 3.2 as `/bin/sh`, plus shellcheck.
+
 ## Building from source
 
 Needs Docker on the build machine and SSH access to a QNAP with **QDK** installed (QDK provides

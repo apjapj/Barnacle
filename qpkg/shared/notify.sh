@@ -5,7 +5,7 @@
 #   notify.sh test [channel]        send a test message to every enabled channel (or one)
 #   notify.sh digest [daily|weekly] send the summary of recent events
 #   notify.sh flush                 send messages held during quiet hours (digest does this too)
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 RUN=$QPKG_ROOT/run/notify; mkdir -p "$RUN"
 HOST=$(hostname)

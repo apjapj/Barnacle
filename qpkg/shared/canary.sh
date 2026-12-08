@@ -15,7 +15,7 @@
 # when a delete/rename burst (real mass changes by one client) is seen together with at least one
 # other kind within 30 minutes. A single user deleting a canary and creating "x.encrypted"
 # therefore raises the alarm but cannot switch off sharing for everyone.
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 C=$QPKG_ROOT/canary; mkdir -p "$C"; chmod 700 "$C"
 MAN=$C/manifest

@@ -1,0 +1,5 @@
+#!/bin/sh
+# fake NUT upsc: "upsc -l host" lists $FAKE_UPS_NAME, "upsc name@host" prints $FAKE_UPSC (a file)
+if [ "$1" = -l ]; then [ -n "${FAKE_UPS_NAME:-}" ] && echo "$FAKE_UPS_NAME"; exit 0; fi
+[ -n "${FAKE_UPSC:-}" ] && [ -f "$FAKE_UPSC" ] || { echo "Error: Connection failure" >&2; exit 1; }
+cat "$FAKE_UPSC"

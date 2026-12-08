@@ -39,6 +39,7 @@ if [ "${REQUEST_METHOD:-GET}" = POST ]; then
     esac; alert service "status page: $a${arg:+ $arg} by admin from ${REMOTE_ADDR:-?}" ; fi
 fi
 # health.sh vars only emits validated key=value lines; set them without eval
+# shellcheck disable=SC2163  # export name=value from data on purpose: never eval
 while IFS= read -r line; do case $line in [a-z]*=*) export "$line";; esac; done <<EOF
 $($R/health.sh vars)
 EOF
@@ -94,7 +95,7 @@ cat <<H
 $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$update_available available")</td></tr>")
 </table><p>$(btn update 'Update signatures' '' 'Download the latest official ClamAV signatures now (normally automatic every 2 hours)') $(btn sigs 'Update extra signatures' '' 'Download the YARA Forge and SaneSecurity signatures now (normally automatic every 6 hours)')</p></div>
 <div class=card><h2>Scans</h2><table class=kv>
-<tr><td>Weekly</td><td>$( if pid_alive $QPKG_ROOT/run/scan.lock/pid; then echo "$(badge warn running) <small style='color:var(--mut)'>started $(ts $(stat -c %Y $QPKG_ROOT/run/scan.lock 2>/dev/null || echo 0))</small>"; elif [ "${scan_weekly_last:-0}" -gt 0 ]; then echo "$(ts $scan_weekly_last), $( [ "${scan_weekly_files:-0}" -gt 0 ] && echo "${scan_weekly_files} files, ")$( [ "${scan_weekly_duration_seconds:-0}" -gt 0 ] && echo "$(( scan_weekly_duration_seconds / 60 )) min, ")$( [ "${scan_weekly_infected:-0}" -gt 0 ] && badge bad "$scan_weekly_infected infected" || badge ok clean)"; else echo "not run yet ($(when "${SCAN_SCHEDULE:-30 2 * * 0}"))"; fi)</td></tr>
+<tr><td>Weekly</td><td>$( if pid_alive $QPKG_ROOT/run/scan.lock/pid; then echo "$(badge warn running) <small style='color:var(--mut)'>started $(ts "$(stat -c %Y "$QPKG_ROOT/run/scan.lock" 2>/dev/null || echo 0)")</small>"; elif [ "${scan_weekly_last:-0}" -gt 0 ]; then echo "$(ts "$scan_weekly_last"), $( [ "${scan_weekly_files:-0}" -gt 0 ] && echo "${scan_weekly_files} files, ")$( [ "${scan_weekly_duration_seconds:-0}" -gt 0 ] && echo "$(( scan_weekly_duration_seconds / 60 )) min, ")$( [ "${scan_weekly_infected:-0}" -gt 0 ] && badge bad "$scan_weekly_infected infected" || badge ok clean)"; else echo "not run yet ($(when "${SCAN_SCHEDULE:-30 2 * * 0}"))"; fi)</td></tr>
 <tr><td>Monthly</td><td>$( [ "${scan_monthly_last:-0}" -gt 0 ] && ts $scan_monthly_last || echo "not run yet ($(when "${SCAN_MONTHLY_SCHEDULE:-30 3 1 * *}"))")$( [ "${scan_monthly_infected:-0}" -gt 0 ] && echo ", $(badge bad "$scan_monthly_infected infected")")</td></tr>
 <tr><td>Manual</td><td>$(ts $scan_manual_last)</td></tr>
 <tr><td>Quarantine</td><td>$quarantine_files file(s)</td></tr>

@@ -1,0 +1,3 @@
+#!/bin/sh
+# fake QTS connection log: prints $FAKE_CONNLOG (a file)
+[ -n "${FAKE_CONNLOG:-}" ] && cat "$FAKE_CONNLOG"

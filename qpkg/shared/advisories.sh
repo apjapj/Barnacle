@@ -16,7 +16,7 @@
 # Every source records what is already published on its first run and sends one summary.
 # Matching is by name only: an alert means "this mentions QTS / an app you have, check it",
 # not a confirmed hit on your exact version.
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 A=$QPKG_ROOT/run/advisories; mkdir -p "$A"; chmod 700 "$A"
 TMP=$QPKG_ROOT/tmp; mkdir -p "$TMP"
@@ -76,7 +76,7 @@ kev(){
         [ "$r" = Known ] && s="$s (used in ransomware campaigns)"
         # first run: list what CISA added in the last year, without alerting
         if [ -n "$FIRST" ]; then
-            case $d in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) [ "$d" \> "$(date -d "@$(( $(now) - 365*86400 ))" '+%F')" ] && record kev "$id" EXPLOITED "$s" "$d";; esac
+            case $d in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) [ "$(echo "$d" | tr -d -)" -gt "$(date -d "@$(( $(now) - 365*86400 ))" '+%Y%m%d')" ] && record kev "$id" EXPLOITED "$s" "$d";; esac
             continue
         fi
         record kev "$id" EXPLOITED "$s" "$d"
@@ -163,7 +163,7 @@ qsa(){
         echo "$t" | grep -qi 'not affected' && continue
         if echo "$t" | grep -qiE 'multiple QNAP products|QNAP NAS'; then hit="multiple QNAP products"
         else hit=$(mentions_installed "$t") || continue; fi
-        [ -n "$init" ] && [ -n "$d" ] && [ "$d" \< "$old" ] && continue
+        [ -n "$init" ] && [ -n "$d" ] && [ "$(echo "$d" | tr -d -)" -lt "$(echo "$old" | tr -d -)" ] && continue
         # severity and CVE ids from the advisory page
         p=$($CURL "$QSA_PAGE/$id" 2>/dev/null | sed 's/<[^>]*>/ /g; s/&nbsp;/ /g' | tr -s ' \n\r\t' '    ')
         sev=$(echo "$p" | grep -oE 'Severity *:? *(Critical|High|Moderate|Medium|Low)' | head -1 | awk '{print toupper($NF)}' | sed 's/^MODERATE$/MEDIUM/')
@@ -230,7 +230,7 @@ comp(){
             echo "comp:$id" >> "$SEEN"
             pub=$(echo "$l" | grep -oE '"published":"[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -1 | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}$')
             desc=$(echo "$l" | grep -oE '"lang":"en","value":"([^"\\]|\\.)*"' | head -1 | sed 's/^"lang":"en","value":"//; s/"$//' | clean 300)
-            [ -n "$pub" ] && [ "$pub" \< "$yago" ] && continue   # old CVE that NVD merely edited
+            [ -n "$pub" ] && [ "$(echo "$pub" | tr -d -)" -lt "$(echo "$yago" | tr -d -)" ] && continue   # old CVE that NVD merely edited
             case $sev in CRITICAL|HIGH) ;; *) continue;; esac
             echo "$desc" | grep -qiE '(on|for) (Microsoft )?Windows|Windows only' && continue   # QTS is Linux
             record comp "$id" "$sev" "$(echo "QTS's $name $ver: $desc" | cut -c1-220)" "$pub"

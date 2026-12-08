@@ -1,7 +1,7 @@
 #!/bin/sh
 # Weekly security check-up of QTS settings (like QNAP Security Counselor, kept current).
 #   posture.sh check    report to log/posture-*.log and alert when something is found
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 ST=$QPKG_ROOT/run/health; mkdir -p "$ST"
 f=""; n=0

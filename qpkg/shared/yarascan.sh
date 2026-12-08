@@ -10,7 +10,7 @@
 #   yarascan.sh hits           matches of the last 90 days
 # Matches are reported (category yara, warning), never moved: YARA rules describe what a file
 # looks like, and some match legitimate tools. Silence a rule with YARA_IGNORE_RULES="name ...".
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 Y=$QPKG_ROOT/run/yara; mkdir -p "$Y"; chmod 700 "$Y"
 RULES=$Y/rules.yarc
@@ -23,7 +23,7 @@ sources(){ ls "$QPKG_ROOT"/db/*.yar "$QPKG_ROOT"/etc/yara/*.yar "$QPKG_ROOT"/etc
 compile(){
     src=$(sources); [ -n "$src" ] || { echo "no YARA rules yet"; return 1; }
     if [ -f "$RULES" ]; then
-        newer=""; for f in $src; do [ "$f" -nt "$RULES" ] && newer=1; done
+        newer=""; for f in $src; do [ -n "$(find "$f" -newer "$RULES" 2>/dev/null)" ] && newer=1; done
         [ -n "$newer" ] || return 0
     fi
     # shellcheck disable=SC2086

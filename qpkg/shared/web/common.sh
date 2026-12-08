@@ -1,6 +1,6 @@
 # CGI helpers. QTS runs these through its built-in web server as admin, under
 # http(s)://<nas>:<system port>/cgi-bin/qpkg/Barnacle/
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 urldecode(){ printf '%b' "$(echo "$1" | sed 's/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"; }
 param(){ # param <name> <querystring>

@@ -1,7 +1,7 @@
 # Shared helpers for all scripts (busybox ash compatible).
 QPKG_ROOT=${QPKG_ROOT:-$(/sbin/getcfg Barnacle Install_Path -f /etc/config/qpkg.conf)}
 [ -n "$QPKG_ROOT" ] || QPKG_ROOT=$(cd "$(dirname "$0")" && pwd)
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 [ -f "$QPKG_ROOT/etc/barnacle.conf" ] && . "$QPKG_ROOT/etc/barnacle.conf"
 [ -f "$QPKG_ROOT/etc/notify.conf" ] && . "$QPKG_ROOT/etc/notify.conf"
 

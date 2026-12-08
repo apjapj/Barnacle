@@ -23,7 +23,7 @@ QPKG_NAME=Barnacle
 QPKG_ROOT=$(/sbin/getcfg $QPKG_NAME Install_Path -f $CONF)
 [ -n "$QPKG_ROOT" ] || QPKG_ROOT=$(cd "$(dirname "$0")" && pwd)
 . "$QPKG_ROOT/lib.sh"
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 CRON=/etc/config/crontab
 TAG="#_Barnacle_QPKG_"
 TOOLS="clamscan clamdscan freshclam clamd clamconf clamdtop sigtool clambc clamsubmit smartctl yara"
@@ -225,7 +225,9 @@ scan(){
     echo $$ > $lock/pid; trap 'rm -rf $lock' EXIT
     out=$QPKG_ROOT/log/scan-$tier-$(date +%Y%m%d-%H%M%S).log
     act=""; [ "$SCAN_ACTION" = move ] && act="--move=$R/quarantine"
-    mkdir -p "$QPKG_ROOT/quarantine"; ls -1A "$QPKG_ROOT/quarantine" | grep -v '^\.meta$' > "$QPKG_ROOT/tmp/qbefore.$$"
+    mkdir -p "$QPKG_ROOT/quarantine"
+    # shellcheck disable=SC2010  # quarantine names are made by clamd/barnacle, one per line
+    ls -1A "$QPKG_ROOT/quarantine" | grep -v '^\.meta$' > "$QPKG_ROOT/tmp/qbefore.$$"
     alert scan "$tier scan started: $paths"
     [ $tier = manual ] || heartbeat scan start
     if [ "$CLAMD_ENABLE" = yes ] && pid_alive $QPKG_ROOT/run/clamd.pid; then
@@ -284,6 +286,7 @@ quarantine_record(){ # $1 = scan report, $2 = listing of the quarantine folder b
     # The report is only used to look up where a new quarantined file came from, and only when
     # exactly one report line names it (a crafted file name could add forged lines).
     Q=$QPKG_ROOT/quarantine; mkdir -p "$Q/.meta"; chmod 700 "$Q" "$Q/.meta"
+    # shellcheck disable=SC2010  # as above
     ls -1A "$Q" 2>/dev/null | grep -v '^\.meta$' > "$QPKG_ROOT/tmp/qafter.$$"
     grep -vxF -f "$2" "$QPKG_ROOT/tmp/qafter.$$" 2>/dev/null > "$QPKG_ROOT/tmp/qnew.$$" || true
     [ -s "$2" ] || cp "$QPKG_ROOT/tmp/qafter.$$" "$QPKG_ROOT/tmp/qnew.$$"

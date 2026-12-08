@@ -1,0 +1,19 @@
+battery.charge: 93
+battery.charge.low: 10
+battery.date: 2001/09/25
+battery.mfr.date: 2019/04/25
+battery.runtime: 412
+battery.type: PbAc
+battery.voltage: 27.1
+battery.voltage.nominal: 24.0
+device.mfr: American Power Conversion
+device.model: Back-UPS XS 1400U 
+device.serial: 0000TEST0000  
+input.transfer.high: 280
+input.transfer.low: 155
+input.voltage: 236.0
+input.voltage.nominal: 230
+ups.load: 21
+ups.realpower.nominal: 700
+ups.status: OB DISCHRG
+ups.test.result: No test initiated

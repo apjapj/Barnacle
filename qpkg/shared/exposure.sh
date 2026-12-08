@@ -13,7 +13,7 @@
 #             IP address. This sends the public IP address to Shodan, so it is off by default.
 #   services  services listening on every address that are risky when forwarded (VNC, Docker API,
 #             Download Station, Plex, ...) - information only
-R=/opt/barnacle
+R=${BARNACLE_DIR:-/opt/barnacle}   # BARNACLE_DIR is for the tests only
 . $R/lib.sh
 X=$QPKG_ROOT/run/exposure; mkdir -p "$X"; chmod 700 "$X"
 IN=$X/inbound            # "YYYY-MM-DD HH:MM|address|port|source" seen from the internet
