@@ -140,6 +140,8 @@ state(){ # ok | warning | error | none | unreadable
 }
 
 vars(){
+    # BACKUP_SCHEDULE="" in barnacle.conf: the check is off on purpose (no row, no metrics)
+    if [ -z "${BACKUP_SCHEDULE-on}" ]; then echo "backup_state=off"; return 0; fi
     echo "backup_state=$(state)"
     echo "backup_jobs=$(awk -F'|' '$5==1' "$B/jobs" 2>/dev/null | wc -l)"
     echo "backup_scheduled=$(awk -F'|' '$5==1 && $4>0' "$B/jobs" 2>/dev/null | wc -l)"

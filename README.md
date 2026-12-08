@@ -40,6 +40,8 @@ modern alerting (ntfy, Mattermost, e-mail, Home Assistant, Prometheus).
 - **Backups**: checks that the backup jobs of Hybrid Backup Sync still run, and alerts when the
   app is stopped or a scheduled job is overdue or failed. A backup that silently stopped is the one
   you find out about after ransomware.
+- **Temperatures and fans**: the NAS system and CPU temperature and every system fan, with
+  alerts on a stopped fan or overheating and history charts on the status page.
 - **Raspberry Pi power**: under-voltage, throttling and CPU temperature from the Pi firmware,
   the most common cause of odd Pi crashes and corrupted SD cards (only where `vcgencmd` exists).
 - **UPS**: battery charge, runtime, load and mains voltage of the UPS QTS uses, with alerts on
@@ -117,6 +119,7 @@ compiled into ClamAV.
 | `yarascan.sh` (cron, every 6 hours; after scheduled scans) | YARA with the full rule set |
 | `diskhealth.sh` (cron, hourly; self-tests Saturday 03:00 and nightly 01:30) | Disk health: SMART, self-tests, RAID |
 | `ups.sh` (cron, every minute) | UPS state: power cuts, battery, runtime |
+| `sysmon.sh` (cron, every 5 minutes) | System and CPU temperature, fans |
 | `backup.sh` (cron, daily 08:10) | Backup jobs (Hybrid Backup Sync): stopped, overdue, failed |
 | `notify.sh` | ntfy, Mattermost, e-mail, Home Assistant, webhook; dedupe, quiet hours, daily digest |
 | Status page | App Center → Open, or `/cgi-bin/qpkg/Barnacle/index.cgi` (QTS admin login), plus `metrics.cgi` and `status.cgi` |
@@ -275,6 +278,7 @@ email or push for only those.
 /opt/barnacle/barnacle.sh ups               # UPS battery, runtime and load
 /opt/barnacle/barnacle.sh backup            # backup jobs and their last good run
 /opt/barnacle/barnacle.sh power             # Raspberry Pi under-voltage and throttling
+/opt/barnacle/barnacle.sh system            # NAS temperatures and fans
 /opt/barnacle/barnacle.sh disks test short  # start a short self-test on every disk
 clamdscan --fdpass /some/file
 ```
@@ -406,6 +410,17 @@ the status page has a Backups row and card.
 
 This only tells you that backups run, not that they can be restored: test a restore now and then,
 and keep one copy offline.
+
+## Temperatures and fans
+
+`sysmon.sh` reads QTS's own sensors (`getsysinfo`) every 5 minutes (`SYSMON_SCHEDULE`): system
+and CPU temperature and the speed of every system fan. A fan below `SYS_FAN_MIN_RPM` (default 500)
+on two readings in a row raises an error (category `fan`): in a rackmount a dead fan heats the
+disks within hours. The system temperature above `SYS_TEMP_MAX` (55 C) or the CPU above
+`CPU_TEMP_MAX` (85 C) is a warning (`sys-temp`); it clears 3 degrees below the limit. The status
+page shows a System row and a card with temperature and fan charts (1 to 90 days);
+`barnacle.sh system` prints the readings. The redundant power supplies of -RP models are not
+covered: QTS has no command that reports them.
 
 ## Raspberry Pi power
 

@@ -1,0 +1,8 @@
+#!/bin/sh
+# fake QTS getsysinfo: $FAKE_SYSTMP, $FAKE_CPUTMP (C), $FAKE_FANS ("6382 6550 0": RPM per fan)
+case $1 in
+    systmp) [ -n "${FAKE_SYSTMP:-}" ] && echo "$FAKE_SYSTMP C/$(( FAKE_SYSTMP * 9 / 5 + 32 )) F";;
+    cputmp) [ -n "${FAKE_CPUTMP:-}" ] && echo "$FAKE_CPUTMP C/$(( FAKE_CPUTMP * 9 / 5 + 32 )) F";;
+    sysfannum) set -- ${FAKE_FANS:-}; echo $#;;
+    sysfan) i=$2; set -- ${FAKE_FANS:-}; shift $((i-1)); [ -n "${1:-}" ] && echo "$1 RPM";;
+esac

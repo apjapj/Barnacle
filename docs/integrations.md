@@ -210,7 +210,7 @@ Every 15 minutes the NAS sets `sensor.barnacle_mynas`. State: `ok`, `degraded`, 
 `alert` or `ransomware`. Attributes: `clamd_up`, `db_daily_version`, `db_age_hours`,
 `last_weekly_scan`, `weekly_infected`, `integrity_changes`, `canary_tripped`,
 `posture_findings`, `internet_exposed` (1/0/-1), `advisories_critical`, `login_failures_24h`,
-`errors_24h`, `update_available`, `yara_hits_30d`, `disks_failing`, `disks_warning`, `raid_degraded`, `disk_temp_max`, `power_state` (ok, undervoltage, thermal, unreadable, none), `backup_state` (ok, warning, error, unreadable, none), `backup_oldest_ok_days`, `ups_state` (ok, battery, onbattery, lowbattery, lost, none), `ups_charge`, `ups_runtime_min`.
+`errors_24h`, `update_available`, `yara_hits_30d`, `disks_failing`, `disks_warning`, `raid_degraded`, `disk_temp_max`, `system_state` (ok, fan, hot), `system_temp`, `fan_min_rpm`, `power_state` (ok, undervoltage, thermal, unreadable, none), `backup_state` (ok, warning, error, unreadable, none), `backup_oldest_ok_days`, `ups_state` (ok, battery, onbattery, lowbattery, lost, none), `ups_charge`, `ups_runtime_min`.
 
 States set this way do not survive an HA restart, but they come back within 15 minutes.
 
@@ -379,6 +379,7 @@ Metrics (all labelled `host`):
 | `barnacle_advisories_relevant`, `barnacle_advisories_exploited`, `barnacle_advisories_critical` | advisories (90 days) / exploited (KEV) / critical or exploited |
 | `barnacle_yara_rules`, `barnacle_yara_hits_30d` | YARA rules in use, matches in 30 days |
 | `barnacle_disks_total`, `barnacle_disks_warning`, `barnacle_disks_failing`, `barnacle_raid_degraded`, `barnacle_raid_rebuilding` | disk health and RAID |
+| `barnacle_system_ok`, `barnacle_system_temperature_celsius`, `barnacle_cpu_temperature_celsius`, `barnacle_fan_min_rpm` | NAS temperatures and fans |
 | `barnacle_power_ok`, `barnacle_power_undervoltage_now`, `barnacle_power_undervoltage_since_boot`, `barnacle_power_throttled_since_boot`, `barnacle_power_cpu_temperature_celsius` | Raspberry Pi power (only where `vcgencmd` exists) |
 | `barnacle_backup_ok`, `barnacle_backup_findings`, `barnacle_backup_oldest_success_timestamp` | backup jobs (only when a backup app is found) |
 | `barnacle_ups_ok`, `barnacle_ups_on_battery`, `barnacle_ups_replace_battery`, `barnacle_ups_charge`, `barnacle_ups_runtime` (s), `barnacle_ups_load`, `barnacle_ups_input_voltage` | UPS (only when one is found) |
@@ -511,6 +512,9 @@ themselves logged as `[Barnacle:service]` events.
 | `disk-warning` | warning | diskhealth.sh | Reallocated sectors, uncorrectable or CRC errors grew; too hot; disk gone |
 | `raid` | error | diskhealth.sh | RAID array degraded or member failed |
 | `raid-rebuild`, `disk-test`, `disk-ok` | info | diskhealth.sh | Rebuild started/finished, self-test started/passed |
+| `fan` | error | sysmon.sh | A system fan stopped or is failing |
+| `sys-temp` | warning | sysmon.sh | System or CPU temperature over its limit |
+| `fan-ok`, `sys-temp-ok` | info | sysmon.sh | Fan running again, temperature back to normal |
 | `power` | error | power.sh | Raspberry Pi under-voltage happening now |
 | `power-warning` | warning | power.sh | Under-voltage or heat throttling since boot; soft temperature limit active |
 | `power-ok` | info | power.sh | Power and temperature back to normal |

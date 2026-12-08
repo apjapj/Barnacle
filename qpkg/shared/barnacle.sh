@@ -18,6 +18,7 @@
 #   ups [status|check]                         UPS battery, runtime, load and power cuts
 #   backup [status|check]                      backup jobs (Hybrid Backup Sync): still running?
 #   power [status|check]                       Raspberry Pi under-voltage, throttling, temperature
+#   system [status|check]                      NAS system and CPU temperature, fans
 #   exposure [check|report]     is the NAS reachable from the internet? (connections, router UPnP, lookup)
 CONF=/etc/config/qpkg.conf
 QPKG_NAME=Barnacle
@@ -39,7 +40,7 @@ load_settings(){
     : "${POSTURE_SCHEDULE=0 7 * * 1}" "${DIGEST_SCHEDULE=30 7 * * *}" "${DIGEST=daily}"
     : "${ADVISORY_SCHEDULE=20 6 * * *}" "${EXPOSURE_SCHEDULE=40 6 * * *}"
     : "${YARA_SCHEDULE=20 */6 * * *}" "${YARA_WITH_SCAN=yes}"
-    : "${UPS_SCHEDULE=* * * * *}" "${BACKUP_SCHEDULE=10 8 * * *}" "${POWER_SCHEDULE=*/5 * * * *}"
+    : "${UPS_SCHEDULE=* * * * *}" "${BACKUP_SCHEDULE=10 8 * * *}" "${POWER_SCHEDULE=*/5 * * * *}" "${SYSMON_SCHEDULE=*/5 * * * *}"
     : "${DISK_SCHEDULE=7 * * * *}" "${DISK_SHORT_TEST=0 3 * * 6}" "${DISK_LONG_TEST=30 1 * * *}"
 }
 
@@ -114,6 +115,9 @@ cron_set(){
         echo "$DISK_SHORT_TEST $R/diskhealth.sh test short >/dev/null 2>&1 $TAG" >> $CT
     [ -n "$DISK_SCHEDULE" ] && [ -n "$DISK_LONG_TEST" ] && \
         echo "$DISK_LONG_TEST $R/diskhealth.sh test long >/dev/null 2>&1 $TAG" >> $CT
+    # QTS temperatures and fans: only where QTS's getsysinfo exists
+    [ -n "$SYSMON_SCHEDULE" ] && command -v getsysinfo >/dev/null 2>&1 && \
+        echo "$SYSMON_SCHEDULE $R/sysmon.sh check >/dev/null 2>&1 $TAG" >> $CT
     # Raspberry Pi power check: only where the Pi firmware tool exists
     [ -n "$POWER_SCHEDULE" ] && { command -v vcgencmd >/dev/null 2>&1 || [ -x /usr/bin/vcgencmd ]; } && \
         echo "$POWER_SCHEDULE $R/power.sh check >/dev/null 2>&1 $TAG" >> $CT
@@ -171,6 +175,7 @@ start(){
     [ -n "$UPS_SCHEDULE" ] && ( $R/ups.sh check >/dev/null 2>&1 & )
     [ -n "$BACKUP_SCHEDULE" ] && ( $R/backup.sh check >/dev/null 2>&1 & )
     [ -n "$POWER_SCHEDULE" ] && ( $R/power.sh check >/dev/null 2>&1 & )
+    [ -n "$SYSMON_SCHEDULE" ] && ( $R/sysmon.sh check >/dev/null 2>&1 & )
     ( $R/yarascan.sh compile >/dev/null 2>&1 & )
     cron_set
     [ -f "$QPKG_ROOT/integrity/aide.db.gz" ] || [ -z "$INTEGRITY_SCHEDULE" ] || $R/guard.sh accept >/dev/null
@@ -379,10 +384,11 @@ case "$1" in
     ups) shift; load_settings; $R/ups.sh "${1:-status}";;
     backup) shift; load_settings; $R/backup.sh "${1:-status}";;
     power) shift; load_settings; $R/power.sh "${1:-status}";;
+    system) shift; load_settings; $R/sysmon.sh "${1:-status}";;
     notify) shift; $R/notify.sh "${@:-test}";;
     canary) shift; load_settings; $R/canary.sh "${@:-status}";;
     health) $R/health.sh run; $R/health.sh summary;;
     posture) $R/posture.sh;;
     quarantine) shift; quarantine "$@";;
-    *) echo "Usage: $0 {start|stop|restart|status|update|sigs|integrity [check|accept]|scan [--monthly|paths]|notify test|digest|canary ...|health|posture|exposure [check|report]|disks [status|check|test short|long]|yara [check|full|hits|compile]|ups [status|check]|backup [status|check]|power [status|check]|advisories [check|list|components]|quarantine ...|event category msg}"; exit 1;;
+    *) echo "Usage: $0 {start|stop|restart|status|update|sigs|integrity [check|accept]|scan [--monthly|paths]|notify test|digest|canary ...|health|posture|exposure [check|report]|disks [status|check|test short|long]|yara [check|full|hits|compile]|ups [status|check]|backup [status|check]|power [status|check]|system [status|check]|advisories [check|list|components]|quarantine ...|event category msg}"; exit 1;;
 esac

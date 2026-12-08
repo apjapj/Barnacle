@@ -82,6 +82,13 @@ if [ -f "$UP" ]; then
     echo "<div class=msg style='border-color:var(--warn)'><b>Barnacle was updated${fv:+ from $fv} to $uv.</b> The update changed QTS's app list (its own entry in <code>qpkg.conf</code>) and Barnacle's snapshot of installed apps. Please confirm, so the integrity watchdog uses the new state as its baseline. Until then the nightly check reports these changes as information and warns only about anything else.<p>$(btn acceptupdate 'Accept update changes' '' 'Run an integrity check, then record the current state as the new baseline') <a href='export.cgi?what=integrity&amp;format=txt'>Review the latest integrity report</a> · $(btn integrity 'Check system files now' '' 'Run the integrity check now so the report is up to date')</p></div>"
 fi
 [ "$canary_tripped" = 1 ] && echo "<div class=msg style='border-color:var(--bad)'><b>Ransomware canary tripped.</b><pre>$(tail -5 $QPKG_ROOT/canary/tripped | html)</pre>$(btn rearm 'Re-arm canaries' '' 'After checking it was a false alarm: put fresh canary files in every share and start watching again') $( [ -f $QPKG_ROOT/canary/sharing-stopped ] && btn resume 'Resume file sharing' '' 'Restart SMB, AFP, NFS and FTP, which were stopped by the ransomware alarm')</div>"
+# Backups row: hidden when the check is switched off (BACKUP_SCHEDULE="")
+backup_row(){
+    [ "${backup_state:-none}" = off ] && return 0
+    cat <<R
+<tr><td>Backups</td><td>$(case ${backup_state:-none} in (none) echo "no backup app found";; (ok) badge ok "${backup_scheduled} scheduled, up to date";; (warning) badge warn "last run failed";; (error) badge bad "$( [ "$backup_hbs_running" = 0 ] && echo "HBS stopped" || echo "overdue")";; (*) badge warn "cannot read";; esac)$( [ "${backup_oldest_ok:-0}" -gt 0 ] && echo " <small style='color:var(--mut)'>oldest last good $(( ( $(date +%s) - backup_oldest_ok ) / 86400 )) d ago</small>")</td></tr>
+R
+}
 cat <<H
 <div class=grid>
 <div class=card><h2>Engine</h2><table class=kv>
@@ -110,9 +117,10 @@ $( [ -n "$update_available" ] && echo "<tr><td>Update</td><td>$(badge warn "$upd
 <tr><td>Clock</td><td>$( [ "${clock_offset_seconds#-}" -gt 120 ] && badge warn "${clock_offset_seconds}s off" || echo "${clock_offset_seconds}s off internet time")</td></tr>
 <tr><td>Internet exposure</td><td>$(case $exposure_status in (1) badge bad "reachable from the internet";; (0) badge ok "no sign";; (*) echo "not checked yet";; esac)$( [ "$router_upnp" = 1 ] && echo " $(badge warn "router UPnP on")")</td></tr>
 <tr><td>YARA</td><td>$( [ "${yara_rules:-0}" -gt 0 ] && echo "$yara_rules rules, " )$( [ "${yara_hits_30d:-0}" -gt 0 ] && badge warn "$yara_hits_30d matches (30 d)" || badge ok "no matches")$( [ "${yara_last:-0}" -gt 0 ] && echo " <small style='color:var(--mut)'>checked $(ts $yara_last)</small>")</td></tr>
+$( [ "${sys_state:-none}" != none ] && echo "<tr><td>System</td><td>$(case $sys_state in (ok) badge ok "ok";; (fan) badge bad "FAN FAILING";; (hot) badge warn "too hot";; (*) badge warn "cannot read";; esac) <small style='color:var(--mut)'>$( [ "${sys_systemp:--1}" -ge 0 ] 2>/dev/null && echo "system ${sys_systemp} C, ")$( [ "${sys_cputemp:--1}" -ge 0 ] 2>/dev/null && echo "CPU ${sys_cputemp} C, ")${sys_fans} fans$( [ "${sys_fan_min_rpm:--1}" -ge 0 ] 2>/dev/null && echo " (slowest ${sys_fan_min_rpm} RPM)")</small></td></tr>")
 <tr><td>Disks</td><td>$( if [ "${disks_total:-0}" -eq 0 ]; then echo "not checked yet"; elif [ "$disks_failing" -gt 0 ]; then badge bad "$disks_failing failing"; elif [ "$disks_warning" -gt 0 ]; then badge warn "$disks_warning warning"; else badge ok "$disks_ok healthy"; fi)$( [ "${disks_standby:-0}" -gt 0 ] && echo " <small style='color:var(--mut)'>$disks_standby in standby</small>") <small style='color:var(--mut)'>hottest ${disk_temp_max} C</small></td></tr>
 $( [ "${power_state:-none}" != none ] && echo "<tr><td>Power (Pi)</td><td>$(case $power_state in (ok) badge ok "ok$( [ "$power_uv_seen" = 1 ] && echo ", under-voltage since boot")";; (undervoltage) badge bad "UNDER-VOLTAGE";; (thermal) badge warn "too hot";; (*) badge warn "cannot read";; esac)$( [ "${power_temp:--1}" -ge 0 ] 2>/dev/null && echo " <small style='color:var(--mut)'>CPU ${power_temp} C</small>")</td></tr>")
-<tr><td>Backups</td><td>$(case ${backup_state:-none} in (none) echo "no backup app found";; (ok) badge ok "${backup_scheduled} scheduled, up to date";; (warning) badge warn "last run failed";; (error) badge bad "$( [ "$backup_hbs_running" = 0 ] && echo "HBS stopped" || echo "overdue")";; (*) badge warn "cannot read";; esac)$( [ "${backup_oldest_ok:-0}" -gt 0 ] && echo " <small style='color:var(--mut)'>oldest last good $(( ( $(date +%s) - backup_oldest_ok ) / 86400 )) d ago</small>")</td></tr>
+$(backup_row)
 <tr><td>UPS</td><td>$(case ${ups_state:-none} in (none) echo "none found";; (ok) badge ok "on mains, ${ups_charge}%";; (battery) badge warn "$( [ "$ups_replace_battery" = 1 ] && echo "replace battery" || echo "battery weak")";; (onbattery) badge bad "ON BATTERY ${ups_charge}%";; (lowbattery) badge bad "BATTERY LOW";; (lost) badge bad "not answering";; esac)$( [ "${ups_runtime:--1}" -ge 0 ] 2>/dev/null && echo " <small style='color:var(--mut)'>about $(( ups_runtime / 60 )) min runtime, load ${ups_load}%</small>")</td></tr>
 <tr><td>RAID</td><td>$( if [ "${raid_arrays:-0}" -eq 0 ]; then echo "none found"; elif [ "$raid_degraded" -gt 0 ]; then badge bad "$raid_degraded degraded"; else badge ok "$raid_arrays healthy"; fi)$( [ "${raid_rebuilding:-0}" -gt 0 ] && echo " $(badge warn "$raid_rebuilding rebuilding")")</td></tr>
 <tr><td>QTS components</td><td>$( [ "${components_eol:-0}" -gt 0 ] && badge warn "$components_eol end-of-life" || badge ok current)</td></tr>
@@ -140,7 +148,7 @@ fi
 if [ "${power_state:-none}" != none ]; then
     echo "<div class=card style='margin-top:12px'><h2>Power (Raspberry Pi)</h2><pre>$($R/power.sh status 2>/dev/null | html)</pre></div>"
 fi
-if [ "${backup_state:-none}" != none ]; then
+if [ "${backup_state:-none}" != none ] && [ "$backup_state" != off ]; then
     echo "<div class=card style='margin-top:12px'><h2>Backups</h2><pre>$($R/backup.sh status 2>/dev/null | html)</pre></div>"
 fi
 if [ "${ups_state:-none}" != none ]; then
@@ -167,6 +175,14 @@ if [ "${disks_total:-0}" -gt 0 ]; then
             && $R/diskhealth.sh svg $days $col "${c#*:}, last $days day(s)"
     done
     echo "</div></div>"
+fi
+if [ "${sys_state:-none}" != none ] && [ "$sys_state" != unreadable ]; then
+    sd=$(param days "${QUERY_STRING:-}"); case $sd in 1|30|90) ;; *) sd=7;; esac
+    echo "<div class=card style='margin-top:12px' id=system><h2>System temperature and fans</h2><pre>$($R/sysmon.sh status 2>/dev/null | html)</pre>"
+    echo "<p><small>History: $(for x in 1 7 30 90; do [ $x = $sd ] && printf '<b>%s d</b> ' $x || printf "<a href='?days=%s#system'>%s d</a> " $x $x; done)</small></p>"
+    $R/sysmon.sh svg $sd temp "Temperature (C), last $sd day(s)"
+    $R/sysmon.sh svg $sd fan "Fan speed (RPM), last $sd day(s)"
+    echo "</div>"
 fi
 YH=$QPKG_ROOT/run/yara/hits
 if [ -s "$YH" ]; then
